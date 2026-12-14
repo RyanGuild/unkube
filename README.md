@@ -14,3 +14,11 @@ cd packages/unkernel-spike && npm i && npm run boot:apiserver
 ```
 
 Needs Node ≥ 24.20 (JSPI) on arm64 for the unkernel spikes.
+
+## Docs & spec
+
+| Path | What |
+| --- | --- |
+| [`docs/`](docs/) | UI mockups, HTML element notes, registry-proxy + apiserver spike writeups |
+| [`spec/`](spec/) | Typed HTML DSL experiment (`elements.ts` / nesting) |
+| [`plans/`](plans/) | Sequencing and fabric notes (not started as implementation yet) |
