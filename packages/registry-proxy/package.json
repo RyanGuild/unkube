@@ -1,0 +1,26 @@
+{
+  "name": "@unkube/registry-proxy",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Thin Cloudflare Worker CORS proxy for anonymous OCI registry pulls",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "smoke": "bash scripts/smoke-curl.sh"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251205.0",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.53.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261208.1": true
+  }
+}

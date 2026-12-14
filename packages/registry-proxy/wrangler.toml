@@ -1,0 +1,11 @@
+name = "unkube-registry-proxy"
+main = "src/index.ts"
+compatibility_date = "2024-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Local `wrangler dev` needs no Cloudflare account secrets.
+# Deploy later with: npm run deploy (after `wrangler login`).
+
+[dev]
+port = 8787
+local_protocol = "http"
