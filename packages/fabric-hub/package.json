@@ -1,0 +1,17 @@
+{
+  "name": "fabric-hub",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shape B SharedWorker demux hub + SAB/WS smoke for unkube fabric-v0",
+  "scripts": {
+    "predev": "npm run build:rings",
+    "build:rings": "npm run build:wasm --prefix ../fabric-rings && mkdir -p wasm && cp ../fabric-rings/pkg/fabric_rings.wasm wasm/fabric_rings.wasm",
+    "dev": "node server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:rings": "npm test --prefix ../fabric-rings"
+  },
+  "devDependencies": {
+    "ws": "^8.18.3"
+  }
+}

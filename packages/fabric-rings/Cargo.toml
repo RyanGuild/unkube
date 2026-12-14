@@ -1,0 +1,23 @@
+[package]
+name = "fabric-rings"
+version = "0.1.0"
+edition = "2021"
+description = "#![no_std] SPSC length-prefixed frame rings for the unkube Shape B fabric"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+# Enable std for host unit tests / helpers that allocate.
+std = []
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"

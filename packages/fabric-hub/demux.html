@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>demux smoke</title>
+    <style>
+      body { font-family: ui-monospace, monospace; background: #0f1419; color: #e7ecf1; padding: 1.5rem; }
+      .ok { color: #3d9b6e; } .err { color: #d66; } .dim { color: #8b9aab; }
+      button { margin: 0.25rem 0.5rem 0.25rem 0; padding: 0.4rem 0.8rem; }
+      pre { white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <h1>M2 demux (open this page in two tabs)</h1>
+    <p class="dim">Each tab registers, gets a 10.250.x.1 address, and routes crafted IPv4 frames via the SharedWorker.</p>
+    <button id="send">Send to peer</button>
+    <button id="poll">Poll downlink</button>
+    <pre id="log"></pre>
+    <script type="module">
+      import { FabricClient, craftIpv4, parseDestIp, sabOk } from "./src/client.js";
+
+      const log = (s, cls) => {
+        document.getElementById("log").innerHTML += `<span class="${cls || ""}">${s}</span>\n`;
+      };
+
+      const client = new FabricClient({});
+      const received = [];
+
+      client.onDownlink = (pkt) => {
+        received.push(pkt);
+        const text = new TextDecoder().decode(pkt.subarray(20));
+        log(`onDownlink dest=${parseDestIp(pkt)} text=${text}`);
+        log("FABRIC_DEMUX_OK", "ok");
+        document.title = "FABRIC_DEMUX_OK";
+      };
+
+      try {
+        const ready = await client.connect();
+        log(`registered ${client.tabId} lanIp=${client.lanIp} path=${ready.path} sabOk=${sabOk()}`);
+
+        // Discover peers via stats
+        const discoverPeer = async () => {
+          client.port.postMessage({ type: "stats" });
+          return new Promise((resolve) => {
+            const onMsg = (ev) => {
+              if (ev.data?.type === "stats") {
+                client.port.removeEventListener("message", onMsg);
+                const peers = ev.data.nodes.filter(([ip]) => ip !== client.lanIp);
+                resolve(peers);
+              }
+            };
+            client.port.addEventListener("message", onMsg);
+          });
+        };
+
+        document.getElementById("send").onclick = async () => {
+          const peers = await discoverPeer();
+          if (!peers.length) {
+            log("no peer yet — open another demux.html tab", "err");
+            return;
+          }
+          const [peerIp] = peers[0];
+          const payload = new TextEncoder().encode(`hello-from-${client.lanIp}`);
+          const pkt = craftIpv4({ src: client.lanIp, dst: peerIp, payload });
+          const ok = client.sendPacket(pkt);
+          log(`sent to ${peerIp} ok=${ok} len=${pkt.byteLength}`);
+        };
+
+        document.getElementById("poll").onclick = () => {
+          const frames = client.pollDownlink();
+          for (const f of frames) {
+            received.push(f);
+            const text = new TextDecoder().decode(f.subarray(20));
+            log(`polled dest=${parseDestIp(f)} text=${text}`);
+          }
+          if (received.length) {
+            log("FABRIC_DEMUX_OK", "ok");
+            document.title = "FABRIC_DEMUX_OK";
+          }
+        };
+
+        // Auto-poll for SAB path
+        setInterval(() => {
+          for (const f of client.pollDownlink()) {
+            received.push(f);
+            const text = new TextDecoder().decode(f.subarray(20));
+            log(`auto dest=${parseDestIp(f)} text=${text}`);
+            log("FABRIC_DEMUX_OK", "ok");
+            document.title = "FABRIC_DEMUX_OK";
+          }
+        }, 100);
+      } catch (e) {
+        log(String(e?.stack || e), "err");
+      }
+    </script>
+  </body>
+</html>
