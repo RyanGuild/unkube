@@ -48,9 +48,9 @@ Vite sends COEP `require-corp`, and release assets have no CORP/ACAO → `BootEr
 | http://127.0.0.1:5177/cp.html | **Infra CP** Boot/Stop + Play/Stop worker stub |
 | http://127.0.0.1:5177/cp.html?autostart=1 | Autostart CP |
 
-Needs Chrome/Edge 137+ (JSPI). Vite sends COOP/COEP. Browser CP uses `createKernel({ worker: true })` so `cpus: 2` SMP can run off the main thread. Markers: `CP_BROWSER_BOOT_OK`, `CP_PLAY_STOP_OK`.
+Needs Chrome/Edge 137+ (JSPI). Vite sends COOP/COEP. Browser CP uses `createKernel({ worker: true })` so `cpus: 2` SMP can run off the main thread, and attaches Shape B fabric `netTunnel` (SharedWorker hub) so dmesg shows `eth0: kwnet host network` instead of `kwnet: no host network`. Markers: `FABRIC_CP_ATTACHED`, `HOST_NET_OK`, `CP_BROWSER_BOOT_OK`, `CP_PLAY_STOP_OK`.
 
-Worker Play opens `worker-stub.html` (interim UX Ready — **not** kubelet join). Join waits on Shape B fabric + k3s gate.
+Worker Play opens `worker-stub.html` (interim UX Ready — **not** kubelet join). Join waits on guest TCP over fabric + k3s gate.
 
 ## Layout
 

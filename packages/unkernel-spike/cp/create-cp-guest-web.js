@@ -7,8 +7,8 @@
  *   `/artifacts/alpine.erofs` are served same-origin (GitHub release assets
  *   lack CORP/ACAO and fail under COEP require-corp)
  *
- * Net stays directBackend stub / default until Shape B fabric tunnel exists.
- * Proof is guest-local curl via vm.exec (not cross-tab).
+ * Host network: Shape B fabric NetTunnel (SharedWorker demux) + stub Wisp
+ * egress so kwnet has eth0. LAN is 10.250.0.0/16 via the tunnel.
  */
 import {
   checkSupport,
@@ -24,6 +24,7 @@ import {
   manifest,
 } from "./guest-scripts.mjs";
 import { createLifecycle } from "./lifecycle.mjs";
+import { attachFabricNet } from "./attach-fabric-net.js";
 
 function defaultLog(msg) {
   console.log(`[cp-guest-web] ${msg}`);
@@ -61,6 +62,7 @@ export async function loadKubeSoloBinary(url = "/artifacts/kubesolo") {
  * @param {(bytes: Uint8Array) => void} [opts.onOutput]
  * @param {string} [opts.distroUrl]
  * @param {string} [opts.kubesoloUrl]
+ * @param {boolean} [opts.fabric] default true — attach Shape B host net
  * @param {ReturnType<typeof createLifecycle>} [opts.life]
  */
 export async function createCpGuestWeb(opts = {}) {
@@ -69,6 +71,7 @@ export async function createCpGuestWeb(opts = {}) {
   const memoryMiB = opts.memoryMiB ?? manifest.defaults.memoryMiB;
   const readyTimeoutMs = opts.readyTimeoutMs ?? manifest.defaults.readyTimeoutMs;
   const life = opts.life || createLifecycle();
+  const useFabric = opts.fabric !== false;
   const t0 = performance.now();
 
   life.cpBoot();
@@ -77,6 +80,19 @@ export async function createCpGuestWeb(opts = {}) {
   if (!support.ok) {
     life.cpFail("unsupported");
     throw new Error(support.problems?.join("; ") || "unkernel unsupported");
+  }
+
+  /** @type {Awaited<ReturnType<typeof attachFabricNet>> | null} */
+  let fabric = null;
+  if (useFabric) {
+    try {
+      fabric = await attachFabricNet({ log });
+    } catch (e) {
+      life.cpFail("fabric");
+      throw new Error(`fabric attach failed: ${e?.message || e}`, { cause: e });
+    }
+  } else {
+    log("fabric disabled — guest will have no host network (kwnet: no host network)");
   }
 
   log("loading KubeSolo binary…");
@@ -89,30 +105,64 @@ export async function createCpGuestWeb(opts = {}) {
 
   log(`booting Alpine from ${distroUrl} (cpus=${cpus}, mem=${memoryMiB} MiB)…`);
   // cpus>1 needs worker mode on the browser main thread (atomic.wait32).
-  const vm = await createKernel({
-    worker: true,
-    distro: distroUrl,
-    cpus,
-    memoryMiB,
-    mounts: {
-      "/mnt/host": { fs: hostFs, readOnly: true },
-    },
-  });
+  let vm;
+  try {
+    vm = await createKernel({
+      worker: true,
+      distro: distroUrl,
+      cpus,
+      memoryMiB,
+      mounts: {
+        "/mnt/host": { fs: hostFs, readOnly: true },
+      },
+      ...(fabric ? fabric.kernelNet : {}),
+    });
+  } catch (e) {
+    fabric?.close();
+    life.cpFail("boot");
+    throw e;
+  }
 
   if (opts.onOutput) {
     vm.onOutput(opts.onOutput);
   }
 
   const markers = [];
+  if (fabric) {
+    markers.push("FABRIC_CP_ATTACHED");
+    log(`FABRIC_CP_ATTACHED lanIp=${fabric.lanIp}`);
+  }
 
   const pre = await guest(vm, PREFLIGHT_SCRIPT);
   if (pre.exitCode !== 0) {
     life.cpFail("preflight");
     await safePoweroff(vm);
+    fabric?.close();
     throw new Error("preflight failed");
   }
   markers.push("PREFLIGHT_OK");
   log("PREFLIGHT_OK");
+
+  // Confirm kwnet has a host network (eth0 / inet) after fabric attach.
+  const netCheck = await guest(
+    vm,
+    `set +e
+ip link show 2>/dev/null || ifconfig -a 2>/dev/null || true
+ip -4 addr show 2>/dev/null || true
+dmesg 2>/dev/null | grep -i kwnet | tail -n 20 || true
+echo NETCHECK_DONE
+`,
+    { timeout: 30_000 },
+  );
+  const netOut = String(netCheck.stdout || "");
+  if (/kwnet: no host network/.test(netOut)) {
+    log("WARN: still seeing kwnet: no host network in dmesg");
+  } else if (/kwnet host network/i.test(netOut) || /eth0/.test(netOut)) {
+    markers.push("HOST_NET_OK");
+    log("HOST_NET_OK");
+  } else {
+    log(`netcheck:\n${netOut.slice(0, 800)}`);
+  }
 
   const install = await guest(
     vm,
@@ -122,6 +172,7 @@ export async function createCpGuestWeb(opts = {}) {
   if (install.exitCode !== 0) {
     life.cpFail("install");
     await safePoweroff(vm);
+    fabric?.close();
     throw new Error("KubeSolo install failed");
   }
   markers.push("INSTALL_OK");
@@ -131,6 +182,7 @@ export async function createCpGuestWeb(opts = {}) {
   if (start.exitCode !== 0) {
     life.cpFail("start");
     await safePoweroff(vm);
+    fabric?.close();
     throw new Error("failed to start KubeSolo");
   }
   markers.push("START_ISSUED");
@@ -139,7 +191,9 @@ export async function createCpGuestWeb(opts = {}) {
   const deadline = performance.now() + readyTimeoutMs;
   let ready = false;
   let versionBody = "";
+  let probeAttempt = 0;
   while (performance.now() < deadline) {
+    probeAttempt++;
     const probe = await guest(vm, PROBE_SCRIPT, { timeout: 60_000 });
     if (probe.exitCode === 0) {
       ready = true;
@@ -151,12 +205,19 @@ export async function createCpGuestWeb(opts = {}) {
       log("APISERVER_VERSION_OK");
       break;
     }
+    const snippet = String(probe.stdout || "")
+      .split("\n")
+      .filter((l) => /^(proc=|LISTEN:|BODY:|CURLERR:|APISERVER_)/.test(l) || /error|fail/i.test(l))
+      .slice(0, 8)
+      .join(" | ");
+    log(`probe#${probeAttempt} not ready yet${snippet ? `: ${snippet}` : ""}`);
     await new Promise((r) => setTimeout(r, 5000));
   }
 
   if (!ready) {
     life.cpFail("ready-timeout");
     await safePoweroff(vm);
+    fabric?.close();
     throw new Error(`apiserver not ready within ${readyTimeoutMs}ms`);
   }
 
@@ -173,6 +234,7 @@ export async function createCpGuestWeb(opts = {}) {
     stopped = true;
     life.cpStop(reason);
     await safePoweroff(vm);
+    fabric?.close();
     life.cpAbsent(reason);
   }
 
@@ -184,7 +246,8 @@ export async function createCpGuestWeb(opts = {}) {
     kubeconfigPath: manifest.kubesolo.kubeconfigPath,
     kubeconfig,
     versionBody,
-    lanIp: null,
+    lanIp: fabric?.lanIp ?? null,
+    fabricPath: fabric?.path ?? null,
     elapsedMs: Math.round(performance.now() - t0),
     stop,
     async probe() {

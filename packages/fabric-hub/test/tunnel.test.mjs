@@ -13,8 +13,18 @@ test("NetTunnel-shaped adapter routes LAN and delivers", () => {
     },
   });
   assert.equal(tunnel.ipv4, 0x0afa0001);
+  assert.equal(tunnel.guestAddress, 0); // rewrite mode by default
   assert.equal(tunnel.routesIPv4(0x0afa0101), true);
   assert.equal(tunnel.routesIPv4(0x08080808), false);
+  assert.equal(tunnel.tunnelConfig().guest, "");
+  assert.equal(tunnel.tunnelConfig().ipv4, "10.250.0.1");
+
+  let status = 0;
+  tunnel.on("status", () => {
+    status++;
+  });
+  tunnel.notifyStatus();
+  assert.equal(status, 1);
 
   let got = null;
   tunnel.onPacket = (ip) => {
@@ -30,4 +40,14 @@ test("NetTunnel-shaped adapter routes LAN and delivers", () => {
   tunnel.deliver(pkt);
   assert.ok(got);
   assert.equal(got.byteLength, pkt.byteLength);
+});
+
+test("ownGuestAddress claims lanIp unrewritten", () => {
+  const tunnel = createFabricTunnel({
+    lanIp: "10.250.0.1",
+    ownGuestAddress: true,
+    send: () => true,
+  });
+  assert.equal(tunnel.guestAddress, 0x0afa0001);
+  assert.equal(tunnel.config().guest, "10.250.0.1");
 });
