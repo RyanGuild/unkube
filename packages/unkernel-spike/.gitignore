@@ -1,0 +1,8 @@
+node_modules/
+artifacts/kubesolo
+artifacts/kubesolo-*.tar.gz
+artifacts/*.partial
+artifacts/k3s-arm64
+*.log
+.DS_Store
+# keep artifacts/README.md and SHA256SUMS tracked

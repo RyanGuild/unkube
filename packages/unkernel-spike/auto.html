@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>unkernel auto-boot</title>
+</head>
+<body>
+  <pre id="out">booting…</pre>
+  <script type="module">
+    import { createKernel, checkSupport } from "unkernel/web";
+    const out = document.getElementById("out");
+    const log = (s) => { out.textContent += "\n" + s; console.log(s); };
+    try {
+      const support = await checkSupport();
+      log("support=" + JSON.stringify(support));
+      if (!support.ok) throw new Error(support.problems?.join("; ") || "unsupported");
+      const t0 = performance.now();
+      const vm = await createKernel({ cpus: 1, memory: 256 });
+      log("createKernel_ok_ms=" + Math.round(performance.now() - t0));
+      let buf = "";
+      vm.onOutput((bytes) => {
+        const t = new TextDecoder().decode(bytes);
+        buf += t;
+        out.textContent += t;
+      });
+      await new Promise((r) => setTimeout(r, 800));
+      vm.write("uname -a; echo BROWSER_BOOT_OK; poweroff\n");
+      const { code, kind } = await vm.exited;
+      log("exited code=" + code + " kind=" + kind);
+      log(buf.includes("BROWSER_BOOT_OK") ? "RESULT=OK" : "RESULT=MISSING_MARKER");
+      document.title = buf.includes("BROWSER_BOOT_OK") ? "BOOT_OK" : "BOOT_FAIL";
+    } catch (e) {
+      log("ERROR=" + (e?.stack || e));
+      document.title = "BOOT_FAIL";
+    }
+  </script>
+</body>
+</html>
