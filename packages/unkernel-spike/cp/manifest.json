@@ -20,6 +20,14 @@
     "binaryName": "kubesolo",
     "kubeconfigPath": "/var/lib/kubesolo/pki/admin/admin.kubeconfig"
   },
+  "curl": {
+    "version": "8.24.0",
+    "asset": "curl-linux-aarch64-musl-8.24.0.tar.xz",
+    "url": "https://github.com/stunnel/static-curl/releases/download/8.24.0/curl-linux-aarch64-musl-8.24.0.tar.xz",
+    "sha256": "da4d3e5d72771f45c864a72fb90c4bbd283339acd5a113a08066de74821c7da4",
+    "binaryName": "curl",
+    "note": "Static aarch64 musl curl for authenticated apiserver probes (Alpine erofs has no openssl/curl)"
+  },
   "defaults": {
     "cpus": 2,
     "memoryMiB": 1536,
@@ -41,6 +49,9 @@
     "CP_STAY_UP_OK",
     "CP_BROWSER_BOOT_OK",
     "CP_PLAY_STOP_OK",
+    "COREDNS_IN_GUEST_OK",
+    "OVERLAY_OK",
+    "CONTAINER_PROBE_OK",
     "SCHEDULER_PATH_CHOSEN"
   ]
 }

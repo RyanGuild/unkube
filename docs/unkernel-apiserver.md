@@ -35,6 +35,10 @@ npm run artifacts:ensure && npm run dev
 | `CP_STAY_UP_OK` | Long-lived Node CP without immediate poweroff |
 | `CP_BROWSER_BOOT_OK` | Infra `/cp.html` boot |
 | `CP_PLAY_STOP_OK` | Lifecycle Ready + Stop armed |
+| `COREDNS_IN_GUEST_OK` | kube-dns Service + coredns Deployment on guest API (pods use same kwnet/fabric host net) |
+| `COREDNS_DIG_OK` / `COREDNS_POD_RUNNING` | Stronger DNS signals when attainable |
+| `OVERLAY_OK` / `OVERLAY_BLOCKED` | Guest overlay module for container snapshots |
+| `CONTAINER_PROBE_OK` / `CONTAINER_PROBE_BLOCKED` | Pause-pod / Running container attempt |
 | `SCHEDULER_PATH_CHOSEN` | **KubeSolo for CP-v0; k3s required before multi-worker** |
 
 Kubeconfig (inside guest): `/var/lib/kubesolo/pki/admin/admin.kubeconfig`  
@@ -78,7 +82,9 @@ Implemented in `packages/unkernel-spike/cp/lifecycle.mjs` and wired on `/cp.html
 
 Markers: `FABRIC_CP_ATTACHED`, `HOST_NET_OK` (dmesg shows `eth0: kwnet host network`, not `kwnet: no host network`).
 
-**Remaining:** full guest↔guest TCP over the fabric (`FABRIC_GUEST_TCP_OK`). Wisp stub egress is offline by design (LAN via tunnel only), so the guest install ships a stub `nft` for KubeSolo pod masquerade (no real netfilter / no `apk add nftables`).
+**CoreDNS / containers (same host net):** After Ready, browser CP polls for `kube-dns` Service + `coredns` Deployment (`COREDNS_IN_GUEST_OK`). Pods share the guest’s kwnet/fabric host network once running. Overlay module is present (`OVERLAY_OK`). **Image pulls are blocked** while Wisp egress is a stub (`IMAGE_PULL_BLOCKED` / `CONTAINER_PROBE_BLOCKED`) — needs real Wisp and/or registry-proxy + preloaded images. Dig/`COREDNS_POD_RUNNING` waits on a pulled CoreDNS image.
+
+**Also remaining:** full guest↔guest TCP (`FABRIC_GUEST_TCP_OK`). Stub `nft` for masquerade (no real netfilter).
 
 ## Out of scope / deferred
 

@@ -78,11 +78,16 @@ async function bootCp() {
       log: (m) => log(`<span class="dim">${m}</span>\n`),
       onOutput: (bytes) => appendText(new TextDecoder().decode(bytes)),
     });
+    const marks = handle.markers || [];
+    const cdCls = marks.includes("COREDNS_IN_GUEST_OK") ? "ok" : "err";
+    const boxCls = marks.includes("CONTAINER_PROBE_OK") ? "ok" : "dim";
     log(
       `\n<span class="ok">CP_BROWSER_BOOT_OK in ${handle.elapsedMs}ms</span>\n` +
         `<span class="dim">version=${handle.versionBody || "(see probe)"}</span>\n` +
         `<span class="dim">lanIp=${handle.lanIp || "(none)"} fabric=${handle.fabricPath || "(none)"}</span>\n` +
-        `<span class="dim">markers=${(handle.markers || []).join(",")}</span>\n`,
+        `<span class="${cdCls}">coredns=${marks.includes("COREDNS_IN_GUEST_OK") ? "COREDNS_IN_GUEST_OK" : "fail/pending"}</span>\n` +
+        `<span class="${boxCls}">containers=${marks.includes("CONTAINER_PROBE_OK") ? "ok" : marks.includes("CONTAINER_PROBE_BLOCKED") ? "blocked" : "?"}</span>\n` +
+        `<span class="dim">markers=${marks.join(",")}</span>\n`,
     );
     log('<span class="ok">CP_PLAY_STOP_OK</span> <span class="dim">(CP Ready; Stop armed)</span>\n');
     console.log("CP_BROWSER_BOOT_OK", {

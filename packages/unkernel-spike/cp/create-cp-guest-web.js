@@ -21,6 +21,8 @@ import {
   startScript,
   PROBE_SCRIPT,
   KUBECONFIG_CAPTURE_SCRIPT,
+  COREDNS_PROBE_SCRIPT,
+  CONTAINERS_PROBE_SCRIPT,
   manifest,
 } from "./guest-scripts.mjs";
 import { createLifecycle } from "./lifecycle.mjs";
@@ -99,6 +101,22 @@ export async function createCpGuestWeb(opts = {}) {
   const binary = await loadKubeSoloBinary(opts.kubesoloUrl);
   const hostFs = new MemoryFs();
   hostFs.writeFile("/kubesolo", binary, { mode: 0o755 });
+  // Static curl for authenticated apiserver probes (CoreDNS / containers).
+  try {
+    const curlRes = await fetch(opts.curlUrl || "/artifacts/curl");
+    if (curlRes.ok) {
+      hostFs.writeFile("/curl", new Uint8Array(await curlRes.arrayBuffer()), {
+        mode: 0o755,
+      });
+      log("mounted /mnt/host/curl (static musl)");
+    } else {
+      log(
+        `WARN: /artifacts/curl missing (HTTP ${curlRes.status}) — run npm run artifacts:ensure`,
+      );
+    }
+  } catch (e) {
+    log(`WARN: could not load curl artifact: ${e?.message || e}`);
+  }
 
   // Same-origin default: COEP blocks cross-origin GitHub release fetches.
   const distroUrl = opts.distroUrl || `/artifacts/${manifest.unkernel.distro.file}`;
@@ -228,6 +246,66 @@ echo NETCHECK_DONE
   const kc = await guest(vm, KUBECONFIG_CAPTURE_SCRIPT);
   const kubeconfig = parseKubeconfig(kc.stdout);
 
+  // M-a: CoreDNS objects (+ optional dig). KubeSolo deploys after kubelet; poll.
+  // CoreDNS pods use the same kwnet/fabric host network as the CP guest.
+  const corednsTimeoutMs = opts.corednsTimeoutMs ?? 180_000;
+  const corednsDeadline = performance.now() + corednsTimeoutMs;
+  let corednsOk = false;
+  let corednsAttempt = 0;
+  let corednsDetail = "";
+  while (performance.now() < corednsDeadline) {
+    corednsAttempt++;
+    const cd = await guest(vm, COREDNS_PROBE_SCRIPT, { timeout: 90_000 });
+    const out = String(cd.stdout || "");
+    corednsDetail = out
+      .split("\n")
+      .filter((l) =>
+        /COREDNS_|DIG_|NSLOOKUP_|SVC_|DEP_|POD_|K8S_PREP|FAIL/.test(l),
+      )
+      .slice(-20)
+      .join(" | ");
+    log(`coredns#${corednsAttempt}: ${corednsDetail || `(exit ${cd.exitCode})`}`);
+    if (cd.exitCode === 0 && /COREDNS_IN_GUEST_OK/.test(out)) {
+      corednsOk = true;
+      markers.push("COREDNS_IN_GUEST_OK");
+      if (/COREDNS_DIG_OK/.test(out)) markers.push("COREDNS_DIG_OK");
+      if (/COREDNS_POD_RUNNING/.test(out)) markers.push("COREDNS_POD_RUNNING");
+      log("COREDNS_IN_GUEST_OK");
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 8000));
+  }
+  if (!corednsOk) {
+    markers.push("COREDNS_IN_GUEST_FAIL");
+    log(
+      `COREDNS_IN_GUEST_FAIL after ${corednsAttempt} attempts — ${corednsDetail || "see guest log"}`,
+    );
+  }
+
+  // M-b: overlay + pull/container snapshot (honest blockers).
+  const boxes = await guest(vm, CONTAINERS_PROBE_SCRIPT, { timeout: 120_000 });
+  const bout = String(boxes.stdout || "");
+  const boxLines = bout
+    .split("\n")
+    .filter((l) =>
+      /OVERLAY_|PAUSE_|CONTAINER_|SOME_PODS|NO_RUNNING|CTR_|CRICTL_|CONTAINERS_PROBE|MODPROBE|NODES:/.test(
+        l,
+      ),
+    )
+    .slice(0, 40);
+  for (const line of boxLines) log(line);
+  if (/OVERLAY_OK/.test(bout)) markers.push("OVERLAY_OK");
+  if (/OVERLAY_BLOCKED/.test(bout)) markers.push("OVERLAY_BLOCKED");
+  if (/IMAGE_PULL_BLOCKED/.test(bout) || /COREDNS_IMAGE_PULL_BLOCKED/.test(bout)) {
+    markers.push("IMAGE_PULL_BLOCKED");
+  }
+  if (/PAUSE_POD_RUNNING/.test(bout) || /CONTAINER_PROBE_OK/.test(bout)) {
+    markers.push("CONTAINER_PROBE_OK");
+  } else {
+    markers.push("CONTAINER_PROBE_BLOCKED");
+  }
+  if (/SOME_PODS_RUNNING/.test(bout)) markers.push("SOME_PODS_RUNNING");
+
   let stopped = false;
   async function stop(reason = "stop") {
     if (stopped) return;
@@ -248,6 +326,7 @@ echo NETCHECK_DONE
     versionBody,
     lanIp: fabric?.lanIp ?? null,
     fabricPath: fabric?.path ?? null,
+    corednsOk,
     elapsedMs: Math.round(performance.now() - t0),
     stop,
     async probe() {
