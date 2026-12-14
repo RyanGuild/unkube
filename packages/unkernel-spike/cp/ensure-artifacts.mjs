@@ -1,10 +1,22 @@
 /**
- * Download + verify the pinned KubeSolo archive and extract the binary.
+ * Download + verify pinned CP artifacts for Node and browser boots.
  * Used by createCpGuest (Node) and `npm run artifacts:ensure`.
+ *
+ * Browser CP needs alpine.erofs same-origin: Vite serves COEP require-corp,
+ * and GitHub release assets have neither ACAO nor CORP, so cross-origin
+ * fetch of the distro URL fails with BootError "Failed to fetch".
  */
 import { createHash } from "node:crypto";
-import { createWriteStream } from "node:fs";
-import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { createWriteStream, constants as fsConstants } from "node:fs";
+import {
+  access,
+  copyFile,
+  mkdir,
+  readFile,
+  rename,
+  writeFile,
+} from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -15,7 +27,10 @@ import manifest from "./manifest.json" with { type: "json" };
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ARTIFACTS_DIR = path.join(__dirname, "..", "artifacts");
 
-const { kubesolo } = manifest;
+const { kubesolo, unkernel } = manifest;
+const DISTRO_FILE = unkernel.distro.file;
+const DISTRO_URL = `${unkernel.releaseUrl}${DISTRO_FILE}`;
+const DISTRO_SHA256 = unkernel.distro.sha256;
 
 function log(msg) {
   console.log(`[cp-artifacts] ${msg}`);
@@ -27,21 +42,82 @@ async function sha256File(file) {
   return h.digest("hex");
 }
 
+async function fileMatchesSha(file, expected) {
+  try {
+    await access(file, fsConstants.R_OK);
+  } catch {
+    return false;
+  }
+  return (await sha256File(file)) === expected;
+}
+
+/**
+ * Prefer unkernel's Node cache (~/.cache/unkernel/v<ver>/alpine.erofs) when present.
+ */
+function unkernelCacheDistroCandidates() {
+  const ver = unkernel.package;
+  const base = path.join(os.homedir(), ".cache", "unkernel");
+  return [
+    path.join(base, `v${ver}`, DISTRO_FILE),
+    path.join(base, ver, DISTRO_FILE),
+  ];
+}
+
+/**
+ * Ensure alpine.erofs is in artifacts/ (same-origin for Vite / COEP).
+ * @param {{ artifactsDir?: string, log?: (msg: string) => void }} [opts]
+ * @returns {Promise<{ distro: string, artifactsDir: string }>}
+ */
+export async function ensureAlpineDistro(opts = {}) {
+  const dir = opts.artifactsDir || ARTIFACTS_DIR;
+  const say = opts.log || log;
+  await mkdir(dir, { recursive: true });
+
+  const distro = path.join(dir, DISTRO_FILE);
+  if (await fileMatchesSha(distro, DISTRO_SHA256)) {
+    say(`using cached ${DISTRO_FILE}`);
+    return { distro, artifactsDir: dir };
+  }
+
+  for (const cachePath of unkernelCacheDistroCandidates()) {
+    if (await fileMatchesSha(cachePath, DISTRO_SHA256)) {
+      say(`copying ${DISTRO_FILE} from unkernel cache…`);
+      await copyFile(cachePath, distro);
+      return { distro, artifactsDir: dir };
+    }
+  }
+
+  say(`downloading ${DISTRO_FILE} (~${Math.round(unkernel.distro.size / 1e6)} MiB)…`);
+  const partial = `${distro}.partial`;
+  const res = await fetch(DISTRO_URL);
+  if (!res.ok || !res.body) {
+    throw new Error(`distro download failed: HTTP ${res.status} from ${DISTRO_URL}`);
+  }
+  await pipeline(res.body, createWriteStream(partial));
+  const sum = await sha256File(partial);
+  if (sum !== DISTRO_SHA256) {
+    throw new Error(`distro sha256 mismatch: got ${sum}`);
+  }
+  await rename(partial, distro);
+  say(`cached ${DISTRO_FILE}`);
+  return { distro, artifactsDir: dir };
+}
+
 /**
  * @param {{ artifactsDir?: string, log?: (msg: string) => void }} [opts]
- * @returns {Promise<{ archive: string, binary: string, artifactsDir: string }>}
+ * @returns {Promise<{ archive: string, binary: string, distro: string, artifactsDir: string }>}
  */
 export async function ensureKubeSoloArtifacts(opts = {}) {
   const dir = opts.artifactsDir || ARTIFACTS_DIR;
   const say = opts.log || log;
   await mkdir(dir, { recursive: true });
 
+  const { distro } = await ensureAlpineDistro({ artifactsDir: dir, log: say });
+
   const archive = path.join(dir, kubesolo.asset);
   const binary = path.join(dir, kubesolo.binaryName);
 
-  const archiveOk =
-    (await access(archive).then(() => true).catch(() => false)) &&
-    (await sha256File(archive)) === kubesolo.sha256;
+  const archiveOk = await fileMatchesSha(archive, kubesolo.sha256);
 
   if (!archiveOk) {
     say(`downloading ${kubesolo.asset} (~74 MiB)…`);
@@ -70,17 +146,19 @@ export async function ensureKubeSoloArtifacts(opts = {}) {
     path.join(dir, "README.md"),
     `# Spike artifacts (gitignored binaries)
 
+- \`${DISTRO_FILE}\` — unkernel Alpine distro (${unkernel.package}), SHA-256 \`${DISTRO_SHA256}\`
 - \`${kubesolo.asset}\` — Portainer KubeSolo ${kubesolo.version} musl arm64
 - \`${kubesolo.binaryName}\` — extracted binary (static)
 
-Pinned SHA-256: \`${kubesolo.sha256}\`
+KubeSolo archive SHA-256: \`${kubesolo.sha256}\`
 
 Run \`npm run artifacts:ensure\` before browser CP boot (serves via Vite \`/artifacts/\`).
+Alpine must be same-origin: COEP \`require-corp\` blocks GitHub release fetches (no CORP/ACAO).
 `,
     "utf8",
   );
 
-  return { archive, binary, artifactsDir: dir };
+  return { archive, binary, distro, artifactsDir: dir };
 }
 
 const isMain =
@@ -89,6 +167,7 @@ if (isMain) {
   ensureKubeSoloArtifacts()
     .then((r) => {
       console.log("OK", r.binary);
+      console.log("OK", r.distro);
     })
     .catch((err) => {
       console.error(err);

@@ -33,9 +33,13 @@ Optional disposable data disk plan: `APISERVER_DATA_DISK=./artifacts/cp-data.img
 ## Browser (localhost)
 
 ```bash
-npm run artifacts:ensure   # download + extract KubeSolo for /artifacts/kubesolo
+npm run artifacts:ensure   # alpine.erofs + KubeSolo → /artifacts/ (same-origin)
 npm run dev                # http://127.0.0.1:5177/
 ```
+
+Browser CP must load Alpine from `/artifacts/alpine.erofs`, not the GitHub release URL:
+Vite sends COEP `require-corp`, and release assets have no CORP/ACAO → `BootError: Failed to fetch`.
+`artifacts:ensure` copies from `~/.cache/unkernel/<ver>/` when present, otherwise downloads once.
 
 | URL | Role |
 | --- | --- |
@@ -44,7 +48,7 @@ npm run dev                # http://127.0.0.1:5177/
 | http://127.0.0.1:5177/cp.html | **Infra CP** Boot/Stop + Play/Stop worker stub |
 | http://127.0.0.1:5177/cp.html?autostart=1 | Autostart CP |
 
-Needs Chrome/Edge 137+ (JSPI). Vite sends COOP/COEP. Markers: `CP_BROWSER_BOOT_OK`, `CP_PLAY_STOP_OK`.
+Needs Chrome/Edge 137+ (JSPI). Vite sends COOP/COEP. Browser CP uses `createKernel({ worker: true })` so `cpus: 2` SMP can run off the main thread. Markers: `CP_BROWSER_BOOT_OK`, `CP_PLAY_STOP_OK`.
 
 Worker Play opens `worker-stub.html` (interim UX Ready — **not** kubelet join). Join waits on Shape B fabric + k3s gate.
 

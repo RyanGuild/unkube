@@ -1,6 +1,7 @@
 node_modules/
 artifacts/kubesolo
 artifacts/kubesolo-*.tar.gz
+artifacts/alpine.erofs
 artifacts/*.partial
 artifacts/k3s-arm64
 *.log
