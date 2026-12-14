@@ -5,6 +5,7 @@ import { defineConfig } from "vite";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const artifactsDir = path.join(root, "artifacts");
+const fabricHubDir = path.resolve(root, "../fabric-hub");
 
 /**
  * Parse a single `bytes=start-end` Range header.
@@ -106,14 +107,59 @@ function artifactsPlugin() {
   };
 }
 
+/**
+ * unkernel@0.3 worker boot only seeds RemoteTunnel from Tailscale's
+ * tunnelConfig(). Shape B needs the same path for an arbitrary NetTunnel
+ * passed as createKernel({ netTunnel }). Patch the two call sites in core.mjs.
+ */
+function unkernelNetTunnelPlugin() {
+  const bootFrom =
+    "netTunnel: tailscale?.tunnelConfig(),";
+  const bootTo =
+    "netTunnel: (typeof opts.netTunnel?.tunnelConfig === \"function\" ? opts.netTunnel.tunnelConfig() : typeof opts.netTunnel?.config === \"function\" ? opts.netTunnel.config() : undefined) ?? tailscale?.tunnelConfig(),";
+  const attachFrom =
+    "if (tailscale) vm.attachTailscale(tailscale, opts.net.tailscale?.guestAddress !== false);";
+  const attachTo =
+    "if (opts.netTunnel) vm.attachTailscale(opts.netTunnel, false);\n\telse if (tailscale) vm.attachTailscale(tailscale, opts.net.tailscale?.guestAddress !== false);";
+
+  return {
+    name: "unkube-unkernel-netTunnel",
+    enforce: "pre",
+    transform(code, id) {
+      // Vite may append ?v=… / &t=… — match path only.
+      const norm = id.replace(/\\/g, "/").split("?")[0];
+      if (!norm.includes("/unkernel/") || !norm.endsWith("/core.mjs")) return null;
+      if (!code.includes(bootFrom)) {
+        this.warn(
+          "unkernel netTunnel patch: boot site not found — Shape B worker tunnel may not attach",
+        );
+        return null;
+      }
+      let next = code.replace(bootFrom, bootTo);
+      if (next.includes(attachFrom)) {
+        next = next.replace(attachFrom, attachTo);
+      } else {
+        this.warn(
+          "unkernel netTunnel patch: attachTailscale site not found — downlink may be one-way",
+        );
+      }
+      return { code: next, map: null };
+    },
+  };
+}
+
 export default defineConfig({
   // Keep unkernel.wasm next to the package entry (Vite <8 otherwise breaks it)
   optimizeDeps: { exclude: ["unkernel"] },
-  plugins: [artifactsPlugin()],
+  plugins: [unkernelNetTunnelPlugin(), artifactsPlugin()],
   server: {
     port: 5177,
+    fs: {
+      // SharedWorker + fabric-hub live next to this package
+      allow: [root, fabricHubDir, path.resolve(root, "../fabric-rings")],
+    },
     headers: {
-      // Needed later for SharedArrayBuffer / multi-cpu fabric
+      // Needed for SharedArrayBuffer / multi-cpu + fabric SAB path
       "Cross-Origin-Opener-Policy": "same-origin",
       "Cross-Origin-Embedder-Policy": "require-corp",
     },

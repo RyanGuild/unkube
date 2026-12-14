@@ -68,13 +68,25 @@ Node: Absent → TabOpen → Booting → Joining → Ready → Stopping → Abse
 
 Implemented in `packages/unkernel-spike/cp/lifecycle.mjs` and wired on `/cp.html`. Worker Play opens an interim stub tab (shell UX Ready) — **not** kubelet registration.
 
+## Browser host network (Shape B)
+
+`/cp.html` Boot attaches a fabric `NetTunnel` before `createKernel`:
+
+- SharedWorker hub (`packages/fabric-hub`) assigns `10.250.x.1`
+- `createKernel({ net: wisp-stub, netTunnel, worker: true })` so kwnet gets eth0
+- Vite patches unkernel worker boot to plumb non-Tailscale `netTunnel` (see `vite.config.js`)
+
+Markers: `FABRIC_CP_ATTACHED`, `HOST_NET_OK` (dmesg shows `eth0: kwnet host network`, not `kwnet: no host network`).
+
+**Remaining:** full guest↔guest TCP over the fabric (`FABRIC_GUEST_TCP_OK`). Wisp stub egress is offline by design (LAN via tunnel only), so the guest install ships a stub `nft` for KubeSolo pod masquerade (no real netfilter / no `apk add nftables`).
+
 ## Out of scope / deferred
 
 | Item | Status |
 | --- | --- |
-| Fake-TCP / SAB / WS fabric between tabs | Fabric plan; blocked for cross-tab join |
-| Exposing `:6443` to host LAN or another tab | Blocked on fabric / vsock bridge |
-| Remote kubelet registration (`KUBELET_JOIN_OK`) | Deferred (M3) — needs k3s + fabric |
+| Guest↔guest TCP by LAN IP (`FABRIC_GUEST_TCP_OK`) | Host tunnel attached; two-guest proof still open |
+| Exposing `:6443` to another tab by LAN IP | Needs `FABRIC_GUEST_TCP_OK` |
+| Remote kubelet registration (`KUBELET_JOIN_OK`) | Deferred (M3) — needs k3s + fabric TCP |
 | registry-proxy pull (`REGISTRY_PULL_OK`) | Deferred (M5) — needs CRI runtime |
 | Persistent CP disk across refresh | Plan noted; v0 still tmpfs under `/var/lib/kubesolo` (optional `APISERVER_DATA_DISK` file) |
 

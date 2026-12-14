@@ -13,7 +13,8 @@ and [`plans/inter-tab-lan.plan.md`](../plans/inter-tab-lan.plan.md).
 | `FABRIC_DEMUX_OK` | **Done** — `/demux.html` ×2 (JS dest-IP demux over MessagePort frames) |
 | `FABRIC_WS_OK` | **Done** — `/ws-smoke.html` + `/fabric-ws` relay (same length-prefixed codec) |
 | `FABRIC_TUNNEL_ADAPTER_OK` | **Done** — host `NetTunnel` shape (`src/tunnel-adapter.js`) |
-| `FABRIC_GUEST_TCP_OK` | **Deferred** — adapter ready; two-guest boot not run in this environment |
+| `FABRIC_CP_ATTACHED` / `HOST_NET_OK` | **Done** — CP `/cp.html` Boot wires fabric tunnel; dmesg `eth0: kwnet host network` |
+| `FABRIC_GUEST_TCP_OK` | **Deferred** — CP host tunnel attached; two-guest TCP by LAN IP not proven yet |
 | `FABRIC_COREDNS_OK` | **Deferred** (M5 stretch) |
 
 ## Commands
@@ -66,11 +67,21 @@ const vm = await createKernel({
 Guest bring-up still needs: assign `client.lanIp` on the tunnel iface, route
 `10.250.0.0/16` via it, then `nc`/`curl` by LAN IP.
 
-### Why guest TCP is deferred here
+### CP browser attach (2026-12-14)
 
-- Browser guest proof needs Chrome/Edge with JSPI and a successful unkernel boot in two tabs.
-- This agent VM has Node **v22.24.0**; unkernel declares **≥24.20**, so Node guest boots are out of reach for a clean `FABRIC_GUEST_TCP_OK` in-CI style run.
-- No API gap: `netTunnel` exists. Remaining work is boot scripting + two-tab proof, not inventing a hook.
+`packages/unkernel-spike/cp/attach-fabric-net.js` + `create-cp-guest-web.js` connect
+`FabricClient`, build `tunnelForClient`, and pass `{ net: wisp-stub, netTunnel }` into
+`createKernel({ worker: true })`. Vite transforms unkernel `core.mjs` so worker mode
+seeds `RemoteTunnel` from `opts.netTunnel.tunnelConfig()` and calls
+`attachTailscale(opts.netTunnel)` (unkernel only auto-wired Tailscale before).
+
+Observed: `FABRIC_CP_ATTACHED lanIp=10.250.0.1`, dmesg
+`eth0: kwnet host network, MAC 52:54:00:12:34:56, MTU 1500` (no `kwnet: no host network`).
+
+### Why guest TCP is still deferred
+
+- Two unkernel tabs exchanging TCP by `10.250.x.y` not run yet.
+- Wisp stub egress is intentionally offline (LAN-only); non-LAN connects log noise.
 
 ## COOP / COEP
 

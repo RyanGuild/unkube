@@ -80,10 +80,16 @@ async function bootCp() {
     });
     log(
       `\n<span class="ok">CP_BROWSER_BOOT_OK in ${handle.elapsedMs}ms</span>\n` +
-        `<span class="dim">version=${handle.versionBody || "(see probe)"}</span>\n`,
+        `<span class="dim">version=${handle.versionBody || "(see probe)"}</span>\n` +
+        `<span class="dim">lanIp=${handle.lanIp || "(none)"} fabric=${handle.fabricPath || "(none)"}</span>\n` +
+        `<span class="dim">markers=${(handle.markers || []).join(",")}</span>\n`,
     );
     log('<span class="ok">CP_PLAY_STOP_OK</span> <span class="dim">(CP Ready; Stop armed)</span>\n');
-    console.log("CP_BROWSER_BOOT_OK");
+    console.log("CP_BROWSER_BOOT_OK", {
+      lanIp: handle.lanIp,
+      fabricPath: handle.fabricPath,
+      markers: handle.markers,
+    });
     console.log("CP_PLAY_STOP_OK");
     document.title = "CP_READY";
   } catch (e) {
