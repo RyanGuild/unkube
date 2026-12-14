@@ -10,7 +10,8 @@
     "boot:alpine": "node boot-alpine.mjs",
     "boot:apiserver": "node boot-apiserver.mjs",
     "boot:apiserver:stay": "APISERVER_STAY_UP=1 node boot-apiserver.mjs",
-    "artifacts:ensure": "node cp/ensure-artifacts.mjs"
+    "artifacts:ensure": "node cp/ensure-artifacts.mjs",
+    "images:ensure": "node cp/ensure-images.mjs"
   },
   "keywords": [],
   "author": "Ryan Guild",

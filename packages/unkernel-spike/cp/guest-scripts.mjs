@@ -386,6 +386,60 @@ exit 1
 `;
 
 /**
+ * Import preloaded image tars from /mnt/host/images into containerd (k8s.io).
+ * Requires KubeSolo/containerd already up. IfNotPresent pods can then Run
+ * without registry egress (Wisp stub).
+ */
+export const IMAGE_IMPORT_SCRIPT = `set +e
+echo "IMAGE_IMPORT_BEGIN"
+CTR_SOCK=""
+for s in \\
+  /run/kubesolo/containerd/containerd.sock \\
+  /var/lib/kubesolo/containerd/containerd.sock \\
+  /run/containerd/containerd.sock \\
+  /var/run/containerd/containerd.sock
+do
+  if [ -S "$s" ]; then CTR_SOCK="$s"; break; fi
+done
+echo "CTR_SOCK=\${CTR_SOCK:-none}"
+if ! command -v ctr >/dev/null 2>&1; then
+  echo "CTR_MISSING"
+  echo "IMAGE_IMPORT_BLOCKED"
+  echo "IMAGE_IMPORT_END"
+  exit 0
+fi
+CTR_ARGS="-n k8s.io"
+[ -n "$CTR_SOCK" ] && CTR_ARGS="$CTR_ARGS --address $CTR_SOCK"
+
+IMPORTED=0
+for f in /mnt/host/images/*.tar; do
+  [ -f "$f" ] || continue
+  echo "IMPORTING $f"
+  ctr $CTR_ARGS images import "$f" >/tmp/ctr-import.out 2>/tmp/ctr-import.err
+  RC=$?
+  echo "IMPORT_RC_$RC $(basename "$f")"
+  head -c 400 /tmp/ctr-import.out 2>/dev/null; echo
+  head -c 400 /tmp/ctr-import.err 2>/dev/null; echo
+  [ "$RC" -eq 0 ] && IMPORTED=$((IMPORTED+1))
+done
+
+ctr $CTR_ARGS images ls 2>/tmp/ctr-ls.err | head -30 || true
+cat /tmp/ctr-ls.err 2>/dev/null | head -5
+
+if [ "$IMPORTED" -gt 0 ]; then
+  echo "IMAGE_PRELOAD_OK count=$IMPORTED"
+else
+  if ls /mnt/host/images/*.tar >/dev/null 2>&1; then
+    echo "IMAGE_IMPORT_FAIL"
+  else
+    echo "IMAGE_PRELOAD_SKIP no tars under /mnt/host/images"
+  fi
+fi
+echo "IMAGE_IMPORT_END"
+exit 0
+`;
+
+/**
  * Overlay + workload snapshot. Documents pull/overlay blockers honestly.
  */
 export const CONTAINERS_PROBE_SCRIPT = `set +e

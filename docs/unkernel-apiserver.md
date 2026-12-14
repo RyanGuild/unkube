@@ -82,7 +82,7 @@ Implemented in `packages/unkernel-spike/cp/lifecycle.mjs` and wired on `/cp.html
 
 Markers: `FABRIC_CP_ATTACHED`, `HOST_NET_OK` (dmesg shows `eth0: kwnet host network`, not `kwnet: no host network`).
 
-**CoreDNS / containers (same host net):** After Ready, browser CP polls for `kube-dns` Service + `coredns` Deployment (`COREDNS_IN_GUEST_OK`). Pods share the guest’s kwnet/fabric host network once running. Overlay module is present (`OVERLAY_OK`). **Image pulls are blocked** while Wisp egress is a stub (`IMAGE_PULL_BLOCKED` / `CONTAINER_PROBE_BLOCKED`) — needs real Wisp and/or registry-proxy + preloaded images. Dig/`COREDNS_POD_RUNNING` waits on a pulled CoreDNS image.
+**CoreDNS / containers (same host net):** After Ready, browser CP imports preloaded image tars (`npm run images:ensure` → `/artifacts/images/*.tar` → `ctr images import`) then polls for `kube-dns` / CoreDNS. Overlay module is present (`OVERLAY_OK`). Registry API is isomorphic same-origin `/v2` (Vite→wrangler locally; CF Pages+Worker in prod). Live guest pulls still need real Wisp; preload is the durable IfNotPresent path (`IMAGE_PRELOAD_OK` → `COREDNS_POD_RUNNING` / `CONTAINER_PROBE_OK`).
 
 **Also remaining:** full guest↔guest TCP (`FABRIC_GUEST_TCP_OK`). Stub `nft` for masquerade (no real netfilter).
 
@@ -93,7 +93,7 @@ Markers: `FABRIC_CP_ATTACHED`, `HOST_NET_OK` (dmesg shows `eth0: kwnet host netw
 | Guest↔guest TCP by LAN IP (`FABRIC_GUEST_TCP_OK`) | Host tunnel attached; two-guest proof still open |
 | Exposing `:6443` to another tab by LAN IP | Needs `FABRIC_GUEST_TCP_OK` |
 | Remote kubelet registration (`KUBELET_JOIN_OK`) | Deferred (M3) — needs k3s + fabric TCP |
-| registry-proxy pull (`REGISTRY_PULL_OK`) | Deferred (M5) — needs CRI runtime |
+| registry-proxy live guest pull (`REGISTRY_PULL_OK`) | Partial — proxy up + isomorphic `/v2`; guest still needs Wisp (preload covers Running) |
 | Persistent CP disk across refresh | Plan noted; v0 still tmpfs under `/var/lib/kubesolo` (optional `APISERVER_DATA_DISK` file) |
 
 ## Library

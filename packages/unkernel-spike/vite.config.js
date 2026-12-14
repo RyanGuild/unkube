@@ -163,5 +163,13 @@ export default defineConfig({
       "Cross-Origin-Opener-Policy": "same-origin",
       "Cross-Origin-Embedder-Policy": "require-corp",
     },
+    // Isomorphic with Cloudflare: browser always talks same-origin /v2;
+    // locally proxy to wrangler, in prod Pages+Worker serve /v2 on the same host.
+    proxy: {
+      "/v2": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
+    },
   },
 });

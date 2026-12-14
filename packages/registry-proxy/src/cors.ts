@@ -1,7 +1,36 @@
 /**
  * Reflect Origin when it matches Pages / local origins.
- * Patterns: *.github.io, *.gitlab.io, localhost, 127.0.0.1 (any port).
+ * Patterns: *.github.io, *.gitlab.io, *.pages.dev, *.workers.dev,
+ * localhost, 127.0.0.1 (any port).
+ *
+ * Isomorphic deploy: static site + this Worker share one origin in prod
+ * (Pages + `/v2/*` route). Locally Vite proxies `/v2` → wrangler so the
+ * browser still uses same-origin `/v2`.
  */
+
+function hostAllowed(host: string): boolean {
+  if (host === "localhost" || host === "127.0.0.1") {
+    return true;
+  }
+
+  if (host === "github.io" || host.endsWith(".github.io")) {
+    return true;
+  }
+
+  if (host === "gitlab.io" || host.endsWith(".gitlab.io")) {
+    return true;
+  }
+
+  // Cloudflare Pages + Workers preview/custom hosts (cross-subdomain CORS).
+  if (host === "pages.dev" || host.endsWith(".pages.dev")) {
+    return true;
+  }
+  if (host === "workers.dev" || host.endsWith(".workers.dev")) {
+    return true;
+  }
+
+  return false;
+}
 
 export function isAllowedOrigin(origin: string | null): boolean {
   if (!origin) return false;
@@ -17,21 +46,7 @@ export function isAllowedOrigin(origin: string | null): boolean {
     return false;
   }
 
-  const host = url.hostname.toLowerCase();
-
-  if (host === "localhost" || host === "127.0.0.1") {
-    return true;
-  }
-
-  if (host === "github.io" || host.endsWith(".github.io")) {
-    return true;
-  }
-
-  if (host === "gitlab.io" || host.endsWith(".gitlab.io")) {
-    return true;
-  }
-
-  return false;
+  return hostAllowed(url.hostname.toLowerCase());
 }
 
 export function corsHeaders(origin: string | null): Headers {

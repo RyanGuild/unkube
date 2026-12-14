@@ -3,9 +3,17 @@ main = "src/index.ts"
 compatibility_date = "2024-12-01"
 compatibility_flags = ["nodejs_compat"]
 
+# Isomorphic layout:
+# - Local: Vite (:5177) proxies /v2 → this wrangler (:8787); browser uses same-origin /v2.
+# - Cloudflare: attach this Worker to the Pages (or zone) host on /v2/* so static + API share origin.
 # Local `wrangler dev` needs no Cloudflare account secrets.
-# Deploy later with: npm run deploy (after `wrangler login`).
+# Deploy: npm run deploy (after `wrangler login`).
 
 [dev]
 port = 8787
 local_protocol = "http"
+
+# Example production route (uncomment + set zone when deploying beside Pages):
+# [[routes]]
+# pattern = "unkube.example.com/v2/*"
+# zone_name = "example.com"

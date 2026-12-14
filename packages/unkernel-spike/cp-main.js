@@ -80,12 +80,16 @@ async function bootCp() {
     });
     const marks = handle.markers || [];
     const cdCls = marks.includes("COREDNS_IN_GUEST_OK") ? "ok" : "err";
+    const runCls = marks.includes("COREDNS_POD_RUNNING") ? "ok" : "dim";
     const boxCls = marks.includes("CONTAINER_PROBE_OK") ? "ok" : "dim";
+    const imgCls = marks.includes("IMAGE_PRELOAD_OK") ? "ok" : "dim";
     log(
       `\n<span class="ok">CP_BROWSER_BOOT_OK in ${handle.elapsedMs}ms</span>\n` +
         `<span class="dim">version=${handle.versionBody || "(see probe)"}</span>\n` +
         `<span class="dim">lanIp=${handle.lanIp || "(none)"} fabric=${handle.fabricPath || "(none)"}</span>\n` +
         `<span class="${cdCls}">coredns=${marks.includes("COREDNS_IN_GUEST_OK") ? "COREDNS_IN_GUEST_OK" : "fail/pending"}</span>\n` +
+        `<span class="${runCls}">pod=${marks.includes("COREDNS_POD_RUNNING") ? "COREDNS_POD_RUNNING" : "not-running"}</span>\n` +
+        `<span class="${imgCls}">images=${marks.includes("IMAGE_PRELOAD_OK") ? "IMAGE_PRELOAD_OK" : marks.includes("IMAGE_TARS_MOUNTED") ? "mounted" : "missing"}</span>\n` +
         `<span class="${boxCls}">containers=${marks.includes("CONTAINER_PROBE_OK") ? "ok" : marks.includes("CONTAINER_PROBE_BLOCKED") ? "blocked" : "?"}</span>\n` +
         `<span class="dim">markers=${marks.join(",")}</span>\n`,
     );

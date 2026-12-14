@@ -1,0 +1,20 @@
+{
+  "images": [
+    {
+      "file": "pause-3.10.tar",
+      "registry": "registry.k8s.io",
+      "name": "pause",
+      "ref": "3.10",
+      "tags": ["registry.k8s.io/pause:3.10"],
+      "minBytes": 50000
+    },
+    {
+      "file": "coredns-1.14.4.tar",
+      "registry": "docker.io",
+      "name": "coredns/coredns",
+      "ref": "1.14.4",
+      "tags": ["docker.io/coredns/coredns:1.14.4", "coredns/coredns:1.14.4"],
+      "minBytes": 1000000
+    }
+  ]
+}

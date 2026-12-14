@@ -17,6 +17,13 @@ describe("isAllowedOrigin", () => {
   it("allows localhost and 127.0.0.1 with ports", () => {
     assert.equal(isAllowedOrigin("http://localhost:5173"), true);
     assert.equal(isAllowedOrigin("http://127.0.0.1:8787"), true);
+    assert.equal(isAllowedOrigin("http://127.0.0.1:5177"), true);
+  });
+
+  it("allows Cloudflare Pages / Workers hosts", () => {
+    assert.equal(isAllowedOrigin("https://unkube.pages.dev"), true);
+    assert.equal(isAllowedOrigin("https://foo.bar.pages.dev"), true);
+    assert.equal(isAllowedOrigin("https://unkube-registry-proxy.workers.dev"), true);
   });
 
   it("rejects other hosts", () => {
