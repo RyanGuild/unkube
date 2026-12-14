@@ -21,4 +21,4 @@ Needs Node ≥ 24.20 (JSPI) on arm64 for the unkernel spikes.
 | --- | --- |
 | [`docs/`](docs/) | UI mockups, HTML element notes, registry-proxy + apiserver spike writeups |
 | [`spec/`](spec/) | Typed HTML DSL experiment (`elements.ts` / nesting) |
-| [`plans/`](plans/) | Sequencing and fabric notes (not started as implementation yet) |
+| [`plans/`](plans/) | Sequencing + fabric architecture / Shape B BUILD plans (plan-only; not implemented yet) |
