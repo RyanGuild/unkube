@@ -1,28 +1,42 @@
 # Initial API server from unkernel
 
-**Status:** working spike on Node (2026-12-14, America/New_York)
+**Status:** CP-v0 productionizing in progress (2026-12-14, America/New_York) — stay-up library + browser Boot/Stop + Play/Stop contract on KubeSolo; multi-worker/k3s deferred.
 
-**Public repo:** [github.com/RyanGuild/unkube](https://github.com/RyanGuild/unkube) (`main` + branch `cursor/unkernel-apiserver-88fa`)
+**Public repo:** [github.com/RyanGuild/unkube](https://github.com/RyanGuild/unkube)
 
 ## What runs
 
 | Piece | Choice |
 | --- | --- |
-| Host | Ryan’s Mac, `packages/unkernel-spike` |
+| Host | Node ≥24.20 (`packages/unkernel-spike`) or Chrome/Edge JSPI (`/cp.html`) |
 | Guest kernel | unkernel `0.3.0-261211-8c60aa6` (SMP, `cpus: 2`) |
 | Userspace | Alpine 3.24 (cached erofs) |
 | Control plane | [Portainer KubeSolo](https://github.com/portainer/kubesolo) `v1.3.2` musl arm64 |
+| Pins | `packages/unkernel-spike/cp/manifest.json` |
 | Proof | Guest `curl -k https://127.0.0.1:6443/version` → `v1.36.6+kubesolo-v1.3.2` |
-| Wall time | ~31 s after binary cache (first download ~74 MiB) |
+| Memory floor | **1536 MiB** (`memoryMiB`; surface later as `<unkube-cluster memory>`) |
 
 ```bash
-cd ~/unkube/packages/unkernel-spike
-npm run boot:apiserver
+cd packages/unkernel-spike
+npm run boot:apiserver          # one-shot spike
+npm run boot:apiserver:stay     # long-lived CP (CP_STAY_UP_OK)
+npm run artifacts:ensure && npm run dev
+# browser: http://127.0.0.1:5177/cp.html
 ```
 
-Markers: `PREFLIGHT_OK` → `INSTALL_OK` → `START_ISSUED` → `APISERVER_VERSION_OK` → `APISERVER_SPIKE_OK`.
+### Markers
 
-Kubeconfig (inside guest): `/var/lib/kubesolo/pki/admin/admin.kubeconfig`.
+| Marker | Meaning |
+| --- | --- |
+| `PREFLIGHT_OK` → `INSTALL_OK` → `START_ISSUED` → `APISERVER_VERSION_OK` | Guest bring-up |
+| `APISERVER_SPIKE_OK` | Node one-shot success |
+| `CP_STAY_UP_OK` | Long-lived Node CP without immediate poweroff |
+| `CP_BROWSER_BOOT_OK` | Infra `/cp.html` boot |
+| `CP_PLAY_STOP_OK` | Lifecycle Ready + Stop armed |
+| `SCHEDULER_PATH_CHOSEN` | **KubeSolo for CP-v0; k3s required before multi-worker** |
+
+Kubeconfig (inside guest): `/var/lib/kubesolo/pki/admin/admin.kubeconfig`  
+Optional host capture: `APISERVER_KUBECONFIG_OUT=./artifacts/admin.kubeconfig`.
 
 ## Why KubeSolo (not a full immutable K8s OS image)
 
@@ -30,18 +44,40 @@ Kubeconfig (inside guest): `/var/lib/kubesolo/pki/admin/admin.kubeconfig`.
 
 Closest fit under that constraint:
 
-- **Alpine userspace** (already proven in the boot spike) + **KubeSolo** single static binary (embedded apiserver + kine + controllers; designed for embedded / read-only root).
-- Alternative later: Debian + k3s (unkernel’s own Kubernetes app path) if we need a full scheduler / multi-node join semantics KubeSolo skips.
+- **Alpine userspace** (already proven) + **KubeSolo** single static binary (embedded apiserver + kine + controllers; designed for embedded / read-only root).
+- **Multi-worker path:** migrate CP guest to **k3s** (unkernel’s own Kubernetes app path) — KubeSolo has **no** kube-scheduler (uses `NodeSetter`) and **no** clustering.
 
-## Out of scope (intentionally)
+## Scheduler decision (M4) — recorded
 
-- Fake-TCP / SAB / WS fabric between tabs
-- Exposing `:6443` to the host LAN or another browser tab
-- Real kubelet registration (next sequencing step after fabric or vsock bridge)
-- Persistent data disk (spike uses tmpfs under `/var/lib/kubesolo`)
+| Choice | CP-v0 |
+| --- | --- |
+| Stay on KubeSolo | **Yes** — single-node Infra CP, loopback/same-tab lifecycle |
+| Multi-worker Ready | **Deferred** — requires **k3s server** (+ agents) and Shape B `FABRIC_GUEST_TCP_OK` |
+| Escape hatch (custom NodeSetter fork) | **Not taken** — prefer k3s over maintaining a fork |
 
-## Next
+Marker: `SCHEDULER_PATH_CHOSEN=kubesolo-v0; multi-worker→k3s`.
 
-1. Keep CP as an **unkernel guest on Infra** (answers sequencing open Q1/Q2 for now).
-2. Bridge guest `:6443` to host/other tabs via vsock/`vm.connect` or the future fake-TCP fabric.
-3. Point a worker-tab kubelet at that URL once fabric exists.
+## Play / Stop contract (M2)
+
+```
+CP:  Absent → Booting → Ready → Stopping → Absent
+Node: Absent → TabOpen → Booting → Joining → Ready → Stopping → Absent
+```
+
+Implemented in `packages/unkernel-spike/cp/lifecycle.mjs` and wired on `/cp.html`. Worker Play opens an interim stub tab (shell UX Ready) — **not** kubelet registration.
+
+## Out of scope / deferred
+
+| Item | Status |
+| --- | --- |
+| Fake-TCP / SAB / WS fabric between tabs | Fabric plan; blocked for cross-tab join |
+| Exposing `:6443` to host LAN or another tab | Blocked on fabric / vsock bridge |
+| Remote kubelet registration (`KUBELET_JOIN_OK`) | Deferred (M3) — needs k3s + fabric |
+| registry-proxy pull (`REGISTRY_PULL_OK`) | Deferred (M5) — needs CRI runtime |
+| Persistent CP disk across refresh | Plan noted; v0 still tmpfs under `/var/lib/kubesolo` (optional `APISERVER_DATA_DISK` file) |
+
+## Library
+
+- Node: `import { createCpGuest } from "./cp/create-cp-guest.mjs"`
+- Browser: `import { createCpGuestWeb } from "./cp/create-cp-guest-web.js"`
+- BUILD plan: [`plans/apiserver-build.plan.md`](../plans/apiserver-build.plan.md)

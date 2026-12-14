@@ -4,3 +4,5 @@
 - `kubesolo` — extracted binary (static)
 
 Pinned SHA-256: `6cb413ae5631f0c2cccc6c4ea36c627a5e5050415eb5c0fb92ef500a6cc9fb0e`
+
+Run `npm run artifacts:ensure` before browser CP boot (serves via Vite `/artifacts/`).
