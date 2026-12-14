@@ -1,6 +1,7 @@
 import { checkSupport } from "unkernel/web";
 import { createCpGuestWeb } from "./cp/create-cp-guest-web.js";
 import { createLifecycle, CpState, NodeState } from "./cp/lifecycle.mjs";
+import { openOrFocus, WindowNames } from "./open-or-focus.js";
 
 const term = document.getElementById("term");
 const supportEl = document.getElementById("support");
@@ -136,12 +137,20 @@ function playWorker() {
   }
   const url = new URL("/worker-stub.html", location.origin);
   url.searchParams.set("name", WORKER);
-  workerWin = window.open(url.toString(), `unkube-${WORKER}`, "noopener,noreferrer");
+  const winName = WindowNames.node(WORKER);
+  workerWin = openOrFocus(url.toString(), winName);
+  if (!workerWin) {
+    log(`\n<span class="err">Popup blocked — allow popups for ${url}</span>\n`);
+    life.nodeStop(WORKER, "popup-blocked");
+    life.nodeAbsent(WORKER, "popup-blocked");
+    paintLife();
+    return;
+  }
   life.nodeBooting(WORKER);
   // Interim: shell-only Ready for UX contract (not kubelet join)
   life.nodeReady(WORKER, { interim: true });
   log(
-    `<span class="dim">Play ${WORKER} → tab open (interim Ready; join deferred)</span>\n`,
+    `<span class="dim">Play ${WORKER} → ${winName} open-or-focus (interim Ready; join deferred)</span>\n`,
   );
   paintLife();
 }
