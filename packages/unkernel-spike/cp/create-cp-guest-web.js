@@ -3,7 +3,9 @@
  *
  * Requires:
  * - Chrome/Edge 137+ (JSPI) + COOP/COEP (Vite headers)
- * - `npm run artifacts:ensure` so `/artifacts/kubesolo` is served same-origin
+ * - `npm run artifacts:ensure` so `/artifacts/kubesolo` and
+ *   `/artifacts/alpine.erofs` are served same-origin (GitHub release assets
+ *   lack CORP/ACAO and fail under COEP require-corp)
  *
  * Net stays directBackend stub / default until Shape B fabric tunnel exists.
  * Proof is guest-local curl via vm.exec (not cross-tab).
@@ -82,12 +84,13 @@ export async function createCpGuestWeb(opts = {}) {
   const hostFs = new MemoryFs();
   hostFs.writeFile("/kubesolo", binary, { mode: 0o755 });
 
-  const distroUrl =
-    opts.distroUrl ||
-    `${manifest.unkernel.releaseUrl}${manifest.unkernel.distro.file}`;
+  // Same-origin default: COEP blocks cross-origin GitHub release fetches.
+  const distroUrl = opts.distroUrl || `/artifacts/${manifest.unkernel.distro.file}`;
 
   log(`booting Alpine from ${distroUrl} (cpus=${cpus}, mem=${memoryMiB} MiB)…`);
+  // cpus>1 needs worker mode on the browser main thread (atomic.wait32).
   const vm = await createKernel({
+    worker: true,
     distro: distroUrl,
     cpus,
     memoryMiB,

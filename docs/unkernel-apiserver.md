@@ -22,6 +22,8 @@ npm run boot:apiserver          # one-shot spike
 npm run boot:apiserver:stay     # long-lived CP (CP_STAY_UP_OK)
 npm run artifacts:ensure && npm run dev
 # browser: http://127.0.0.1:5177/cp.html
+# artifacts:ensure places alpine.erofs + kubesolo under /artifacts/ (same-origin;
+# GitHub release distro URLs fail under Vite COEP require-corp)
 ```
 
 ### Markers

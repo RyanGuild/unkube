@@ -1,8 +1,10 @@
 # Spike artifacts (gitignored binaries)
 
+- `alpine.erofs` — unkernel Alpine distro (0.3.0-261211-8c60aa6), SHA-256 `562fe5903b78ff621cb06ba89c16a07a62eb951fbbad3a2873975a09541c28bc`
 - `kubesolo-v1.3.2-linux-arm64-musl.tar.gz` — Portainer KubeSolo v1.3.2 musl arm64
 - `kubesolo` — extracted binary (static)
 
-Pinned SHA-256: `6cb413ae5631f0c2cccc6c4ea36c627a5e5050415eb5c0fb92ef500a6cc9fb0e`
+KubeSolo archive SHA-256: `6cb413ae5631f0c2cccc6c4ea36c627a5e5050415eb5c0fb92ef500a6cc9fb0e`
 
 Run `npm run artifacts:ensure` before browser CP boot (serves via Vite `/artifacts/`).
+Alpine must be same-origin: COEP `require-corp` blocks GitHub release fetches (no CORP/ACAO).
