@@ -6,3 +6,7 @@ dist/
 .DS_Store
 *.bin
 /tmp/
+**/target/
+packages/fabric-rings/pkg/*.wasm
+packages/fabric-hub/wasm/*.wasm
+

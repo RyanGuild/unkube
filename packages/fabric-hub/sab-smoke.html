@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>SAB smoke</title>
+    <style>
+      body { font-family: ui-monospace, monospace; background: #0f1419; color: #e7ecf1; padding: 1.5rem; }
+      .ok { color: #3d9b6e; } .err { color: #d66; } .dim { color: #8b9aab; }
+      pre { white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <h1>M1 SAB smoke</h1>
+    <p class="dim">Wasm same-context + Dedicated Worker Atomics echo on SharedArrayBuffer (COOP/COEP).</p>
+    <pre id="log"></pre>
+    <script type="module">
+      import { sabOk, Ring } from "./src/ring.js";
+      import { instantiateRings, wasmRingSession } from "./src/wasm-rings.js";
+
+      const log = (s, cls) => {
+        const el = document.getElementById("log");
+        el.innerHTML += `<span class="${cls || ""}">${s}</span>\n`;
+      };
+
+      try {
+        if (!sabOk()) throw new Error("not cross-origin isolated; cannot smoke SAB");
+
+        const { instance, memory, exports } = await instantiateRings();
+        log(`wasm magic=0x${exports.ring_magic().toString(16)} version=${exports.ring_version()}`);
+        const session = wasmRingSession(instance, memory);
+        if (session.init() !== 0) throw new Error("wasm ring_init failed");
+        const payload = new TextEncoder().encode("wasm-hello");
+        if (session.tryPush(payload) !== 1) throw new Error("wasm try_push failed");
+        const popped = session.tryPop();
+        if (!popped || popped.n !== payload.length) throw new Error("wasm try_pop failed");
+        log("wasm same-context push/pop ok");
+
+        // Dedicated Worker inherits page isolation and can share SAB.
+        const uplink = Ring.allocate(65536);
+        const downlink = Ring.allocate(65536);
+        const worker = new Worker("/sab-echo-worker.js", { type: "module" });
+        await new Promise((resolve, reject) => {
+          const t = setTimeout(() => reject(new Error("worker ready timeout")), 3000);
+          worker.onmessage = (ev) => {
+            if (ev.data?.type === "ready") {
+              clearTimeout(t);
+              resolve();
+            }
+          };
+          worker.onerror = (e) => reject(e.error || e);
+        });
+
+        const frame = new TextEncoder().encode("sab-ping-1");
+        uplink.tryPush(frame);
+        const done = await new Promise((resolve, reject) => {
+          const t = setTimeout(() => reject(new Error("echo timeout")), 3000);
+          worker.onmessage = (ev) => {
+            if (ev.data?.type === "echo-done") {
+              clearTimeout(t);
+              resolve(ev.data);
+            }
+            if (ev.data?.type === "error") {
+              clearTimeout(t);
+              reject(new Error(ev.data.error));
+            }
+          };
+          worker.postMessage({
+            type: "echo",
+            uplink: uplink.buffer,
+            downlink: downlink.buffer,
+            echoBack: "hub-hello",
+          });
+        });
+        log(`worker popped lengths=${JSON.stringify(done.popped)}`);
+
+        const out = new Uint8Array(65535);
+        const texts = [];
+        for (;;) {
+          const n = downlink.tryPop(out);
+          if (n == null) break;
+          texts.push(new TextDecoder().decode(out.subarray(0, n)));
+        }
+        log(`downlink=${JSON.stringify(texts)}`);
+
+        let pushes = 0;
+        const big = new Uint8Array(1000).fill(7);
+        while (uplink.tryPush(big)) pushes++;
+        uplink.tryPush(big);
+        log(`filled pushes=${pushes} drops=${uplink.drops()}`);
+
+        if (texts.includes("sab-ping-1") && texts.includes("hub-hello") && uplink.drops() > 0) {
+          log("FABRIC_RING_SAB_OK", "ok");
+          document.title = "FABRIC_RING_SAB_OK";
+        } else {
+          throw new Error(`marker conditions not met: ${JSON.stringify(texts)}`);
+        }
+        worker.terminate();
+      } catch (e) {
+        log(String(e?.stack || e), "err");
+      }
+    </script>
+  </body>
+</html>

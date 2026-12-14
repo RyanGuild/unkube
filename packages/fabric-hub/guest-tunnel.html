@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>fabric netTunnel adapter</title>
+    <style>
+      body { font-family: ui-monospace, monospace; background: #0f1419; color: #e7ecf1; padding: 1.5rem; }
+      .ok { color: #3d9b6e; } .err { color: #d66; } .dim { color: #8b9aab; }
+      pre { white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <h1>M4 host tunnel adapter</h1>
+    <p class="dim">
+      Proves <code>createFabricTunnel</code> matches unkernel’s <code>NetTunnel</code>
+      shape and moves IPv4 over the fabric. Full guest TCP
+      (<code>FABRIC_GUEST_TCP_OK</code>) needs two unkernel boots with
+      <code>netTunnel</code> — see spike notes.
+    </p>
+    <pre id="log"></pre>
+    <script type="module">
+      import { FabricClient, craftIpv4, parseDestIp } from "./src/client.js";
+      import { createFabricTunnel } from "./src/tunnel-adapter.js";
+
+      const log = (s, cls) => {
+        document.getElementById("log").innerHTML += `<span class="${cls || ""}">${s}</span>\n`;
+      };
+
+      try {
+        const client = new FabricClient({});
+        await client.connect();
+        const tunnel = createFabricTunnel({
+          lanIp: client.lanIp,
+          send: (pkt) => client.sendPacket(pkt),
+        });
+        client.onDownlink = (pkt) => tunnel.deliver(pkt);
+
+        let delivered = null;
+        tunnel.onPacket = (ip) => {
+          delivered = ip;
+        };
+
+        log(`tunnel ipv4=${tunnel.ipv4} guestAddress=${tunnel.guestAddress} mtu=${tunnel.mtu}`);
+        log(`routes 10.250.1.1 → ${tunnel.routesIPv4(0x0afa0101)}`);
+        log(`routes 8.8.8.8 → ${tunnel.routesIPv4(0x08080808)}`);
+        log(`config ${JSON.stringify(tunnel.config())}`);
+
+        // Self-check: without a peer, unknown dest increments hub counter — still API-ok
+        const pkt = craftIpv4({
+          src: client.lanIp,
+          dst: "10.250.99.1",
+          payload: new TextEncoder().encode("probe"),
+        });
+        const ok = tunnel.sendPacket(pkt);
+        log(`sendPacket ok=${ok} dest=${parseDestIp(pkt)}`);
+
+        // Inject as if from fabric
+        tunnel.deliver(
+          craftIpv4({
+            src: "10.250.1.1",
+            dst: client.lanIp,
+            payload: new TextEncoder().encode("inject"),
+          }),
+        );
+        if (!delivered) throw new Error("onPacket not called");
+        log(`delivered len=${delivered.byteLength}`);
+
+        log("FABRIC_TUNNEL_ADAPTER_OK (host-side; guest TCP deferred)", "ok");
+        document.title = "FABRIC_TUNNEL_ADAPTER_OK";
+        client.close();
+      } catch (e) {
+        log(String(e?.stack || e), "err");
+      }
+    </script>
+  </body>
+</html>

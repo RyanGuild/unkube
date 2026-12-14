@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>WS smoke</title>
+    <style>
+      body { font-family: ui-monospace, monospace; background: #0f1419; color: #e7ecf1; padding: 1.5rem; }
+      .ok { color: #3d9b6e; } .err { color: #d66; } .dim { color: #8b9aab; }
+      button { margin: 0.25rem 0.5rem 0.25rem 0; padding: 0.4rem 0.8rem; }
+      pre { white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <h1>M3 WS fallback</h1>
+    <p class="dim">Forces MessagePort+WS path (preferSab=false). Open two tabs; frames use the same length-prefixed codec.</p>
+    <button id="send">Send to peer via WS</button>
+    <pre id="log"></pre>
+    <script type="module">
+      import { FabricClient, craftIpv4, parseDestIp } from "./src/client.js";
+
+      const log = (s, cls) => {
+        document.getElementById("log").innerHTML += `<span class="${cls || ""}">${s}</span>\n`;
+      };
+
+      const client = new FabricClient({ preferSab: false });
+      client.onDownlink = (pkt) => {
+        const text = new TextDecoder().decode(pkt.subarray(20));
+        log(`recv dest=${parseDestIp(pkt)} text=${text}`);
+        log("FABRIC_WS_OK", "ok");
+        document.title = "FABRIC_WS_OK";
+      };
+
+      try {
+        const ready = await client.connect();
+        log(`lanIp=${client.lanIp} path=${ready.path}`);
+
+        document.getElementById("send").onclick = () => {
+          client.port.postMessage({ type: "stats" });
+          const onMsg = (ev) => {
+            if (ev.data?.type !== "stats") return;
+            client.port.removeEventListener("message", onMsg);
+            const peers = ev.data.nodes.filter(([ip]) => ip !== client.lanIp);
+            if (!peers.length) {
+              log("no peer — open another ws-smoke.html", "err");
+              return;
+            }
+            const [peerIp] = peers[0];
+            // Hub MessagePort path
+            const pkt = craftIpv4({
+              src: client.lanIp,
+              dst: peerIp,
+              payload: new TextEncoder().encode("ws-hello"),
+            });
+            client.sendPacket(pkt);
+            log(`sent hub+ws toward ${peerIp}`);
+          };
+          client.port.addEventListener("message", onMsg);
+        };
+      } catch (e) {
+        log(String(e?.stack || e), "err");
+      }
+    </script>
+  </body>
+</html>

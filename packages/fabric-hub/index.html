@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>unkube fabric-v0 hub</title>
+    <style>
+      :root {
+        --bg: #0f1419;
+        --fg: #e7ecf1;
+        --muted: #8b9aab;
+        --accent: #3d9b6e;
+        --warn: #c9853a;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+        background:
+          radial-gradient(1200px 600px at 10% -10%, #1a2a22 0%, transparent 55%),
+          radial-gradient(900px 500px at 100% 0%, #1a2230 0%, transparent 50%),
+          var(--bg);
+        color: var(--fg);
+        min-height: 100vh;
+        padding: 2rem;
+      }
+      h1 { font-weight: 600; letter-spacing: -0.02em; margin: 0 0 0.35rem; }
+      p { color: var(--muted); max-width: 42rem; line-height: 1.5; }
+      ul { list-style: none; padding: 0; display: grid; gap: 0.75rem; max-width: 36rem; }
+      a {
+        display: block;
+        padding: 0.9rem 1rem;
+        border: 1px solid #2a3542;
+        border-radius: 8px;
+        color: var(--fg);
+        text-decoration: none;
+        background: rgba(255,255,255,0.02);
+      }
+      a:hover { border-color: var(--accent); }
+      code { color: var(--accent); }
+      .gate { margin-top: 1.5rem; font-size: 0.9rem; }
+      .ok { color: var(--accent); }
+      .err { color: #d66; }
+    </style>
+  </head>
+  <body>
+    <h1>fabric-v0</h1>
+    <p>
+      Shape B SharedWorker demux over SAB rings (WS fallback). Same-origin +
+      COOP/COEP required for <code>SharedArrayBuffer</code>.
+    </p>
+    <ul>
+      <li><a href="/sab-smoke.html">M1 — SAB ring smoke (page ↔ SharedWorker)</a></li>
+      <li><a href="/demux.html">M2 — Two-node JS demux (open twice)</a></li>
+      <li><a href="/ws-smoke.html">M3 — WS fallback framing</a></li>
+      <li><a href="/guest-tunnel.html">M4 — unkernel netTunnel adapter (host-side)</a></li>
+    </ul>
+    <div class="gate" id="gate">checking isolation…</div>
+    <script type="module">
+      import { sabOk } from "./src/ring.js";
+      const el = document.getElementById("gate");
+      const ok = sabOk();
+      el.innerHTML = ok
+        ? `<span class="ok">crossOriginIsolated=${crossOriginIsolated} — SAB path available</span>`
+        : `<span class="err">crossOriginIsolated=${String(crossOriginIsolated)} — WS-only mode</span>`;
+    </script>
+  </body>
+</html>

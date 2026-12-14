@@ -1,0 +1,15 @@
+{
+  "name": "fabric-rings",
+  "version": "0.1.0",
+  "private": true,
+  "description": "no_std SPSC rings for unkube Shape B fabric",
+  "scripts": {
+    "test": "cargo test",
+    "build:wasm": "mkdir -p pkg && cargo build --release --target wasm32-unknown-unknown && cp target/wasm32-unknown-unknown/release/fabric_rings.wasm pkg/fabric_rings.wasm && echo \"wrote pkg/fabric_rings.wasm\""
+  },
+  "files": [
+    "pkg/fabric_rings.wasm",
+    "LAYOUT.md",
+    "README.md"
+  ]
+}

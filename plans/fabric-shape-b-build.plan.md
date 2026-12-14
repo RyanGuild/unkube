@@ -1,7 +1,7 @@
 ---
 name: Shape B fabric BUILD plan
 overview: Executable build plan for the L3 inter-tab fabric — owned no_std ring crate, SharedWorker JS demux first, SAB rings with WS fallback, unkernel netTunnel plumb — grounded in plans/inter-tab-lan.plan.md. Plan only; do not implement from this doc alone until a spike is kicked off.
-status: plan-only
+status: fabric-v0-in-progress
 depends_on:
   - plans/inter-tab-lan.plan.md
   - plans/kubelet-sequencing.md
@@ -14,9 +14,7 @@ locked:
 
 # Shape B fabric — BUILD plan
 
-**Plan only.** Architecture and locked decisions live in [`plans/inter-tab-lan.plan.md`](./inter-tab-lan.plan.md). This document turns that into milestones, spike steps, COOP/COEP work, tests, and open questions for implementers.
-
-**Do not implement the fabric from this doc until an explicit spike / implementation task is started.**
+Architecture and locked decisions live in [`plans/inter-tab-lan.plan.md`](./inter-tab-lan.plan.md). This document is the build order; implementation lives in `packages/fabric-rings` + `packages/fabric-hub` (see [`docs/fabric-v0-spike.md`](../docs/fabric-v0-spike.md)).
 
 ## North star
 
@@ -376,5 +374,10 @@ Carry-forward from architecture plan plus build-specific items. Resolve in spike
 | Item | State |
 | --- | --- |
 | Architecture plan | On `main` (`inter-tab-lan.plan.md`) |
-| This BUILD plan | Proposed (plan-only) |
-| Implementation | **Not started** — wait for explicit fabric-v0 spike task |
+| This BUILD plan | On branch / PR with implementation |
+| M0 ring crate | **Done** (`packages/fabric-rings`) |
+| M1 SAB smoke | **Done** (`FABRIC_RING_SAB_OK`) |
+| M2 JS demux | **Done** (`FABRIC_DEMUX_OK`) |
+| M3 WS fallback | **Done** (`FABRIC_WS_OK`) |
+| M4 guest TCP | Host `NetTunnel` adapter done; **guest TCP proof deferred** |
+| M5 CoreDNS | Deferred (stretch) |
