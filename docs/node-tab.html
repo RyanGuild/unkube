@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>unkube · node</title>
+  <style>
+    :root {
+      --bg: #f3f1ec;
+      --bg-panel: #faf9f6;
+      --bg-deep: #e8e4db;
+      --ink: #1c1b19;
+      --ink-muted: #5c584f;
+      --ink-faint: #8a857a;
+      --line: #cfc9bb;
+      --line-soft: #ddd7ca;
+      --accent: #0f6e56;
+      --accent-soft: #d8eee6;
+      --warn: #9a5b12;
+      --ok: #1a7a4c;
+      --term-bg: #1a1917;
+      --term-fg: #d8d4c8;
+      --font-ui: "IBM Plex Sans", "Segoe UI", "Helvetica Neue", sans-serif;
+      --font-mono: "IBM Plex Mono", "SF Mono", "Menlo", monospace;
+      --detail-w: 320px;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      font-family: var(--font-ui);
+      color: var(--ink);
+      background:
+        radial-gradient(900px 500px at 0% 0%, #e7efe9 0%, transparent 50%),
+        var(--bg);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .app-bar {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      padding: 0.55rem 0.9rem;
+      border-bottom: 1px solid var(--line);
+      background: color-mix(in srgb, var(--bg-panel) 88%, transparent);
+      flex-shrink: 0;
+    }
+    .brand { font-weight: 650; letter-spacing: -0.02em; font-size: 0.95rem; }
+    .brand span { color: var(--accent); }
+    .chip {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      background: var(--bg-deep);
+      border: 1px solid var(--line-soft);
+      padding: 0.2rem 0.55rem;
+      border-radius: 4px;
+      color: var(--ink-muted);
+    }
+    .chip.live { color: var(--ok); }
+    .app-bar a {
+      margin-left: auto;
+      font-size: 0.75rem;
+      color: var(--accent);
+      text-decoration: none;
+    }
+    .app-bar a:hover { text-decoration: underline; }
+
+    .workspace {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr;
+      min-height: 0;
+      background: #fffef9;
+    }
+    .workspace.has-detail { grid-template-columns: 1fr var(--detail-w); }
+
+    .panel {
+      padding: 1rem 1.15rem 1.5rem;
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    h1 {
+      margin: 0 0 0.25rem;
+      font-size: 1.05rem;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+    .sub {
+      margin: 0 0 0.85rem;
+      color: var(--ink-muted);
+      font-size: 0.82rem;
+    }
+    .toolbar { display: flex; gap: 0.5rem; margin-bottom: 0.85rem; flex-wrap: wrap; }
+    .btn {
+      appearance: none;
+      font: inherit;
+      font-size: 0.78rem;
+      padding: 0.35rem 0.7rem;
+      border-radius: 4px;
+      border: 1px solid var(--line);
+      background: var(--bg-panel);
+      cursor: pointer;
+    }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn:hover { filter: brightness(0.98); }
+
+    .term-wrap {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-height: 14rem;
+      border: 1px solid #2a2824;
+      border-radius: 6px;
+      overflow: hidden;
+      background: var(--term-bg);
+    }
+    .term-bar {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.35rem 0.65rem;
+      background: #242220;
+      border-bottom: 1px solid #33302c;
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      color: #9a958a;
+    }
+    .term-bar .live { color: #6dca9a; margin-left: auto; }
+    .term {
+      flex: 1;
+      margin: 0;
+      padding: 0.75rem 0.85rem;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      line-height: 1.45;
+      color: var(--term-fg);
+      overflow: auto;
+      white-space: pre-wrap;
+      min-height: 12rem;
+    }
+    .term .ok { color: #6dca9a; }
+    .term .dim { color: #7a756a; }
+    .term .warn { color: #e0b26a; }
+
+    .bc-note {
+      margin-top: 0.85rem;
+      font-size: 0.72rem;
+      color: var(--ink-muted);
+      line-height: 1.4;
+      padding: 0.55rem 0.65rem;
+      background: var(--bg-deep);
+      border-radius: 4px;
+      border: 1px solid var(--line-soft);
+    }
+    .bc-note code { font-family: var(--font-mono); font-size: 0.68rem; }
+
+    .detail {
+      display: none;
+      flex-direction: column;
+      border-left: 1px solid var(--line);
+      background: var(--bg-panel);
+      overflow: auto;
+    }
+    .workspace.has-detail .detail { display: flex; }
+    .detail-head {
+      padding: 0.75rem 0.85rem 0.5rem;
+      border-bottom: 1px solid var(--line-soft);
+    }
+    .detail-head h2 {
+      margin: 0;
+      font-size: 0.9rem;
+      font-weight: 650;
+      font-family: var(--font-mono);
+      word-break: break-all;
+    }
+    .detail-head p {
+      margin: 0.25rem 0 0;
+      font-size: 0.75rem;
+      color: var(--ink-muted);
+    }
+    .detail-body { padding: 0.75rem 0.85rem 1.25rem; }
+    .detail-tabs {
+      display: flex;
+      gap: 0.15rem;
+      margin-bottom: 0.75rem;
+      border-bottom: 1px solid var(--line-soft);
+    }
+    .detail-tab {
+      appearance: none;
+      border: none;
+      background: none;
+      font: inherit;
+      font-size: 0.75rem;
+      padding: 0.4rem 0.55rem;
+      color: var(--ink-muted);
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+      margin-bottom: -1px;
+    }
+    .detail-tab.is-active {
+      color: var(--ink);
+      border-bottom-color: var(--accent);
+      font-weight: 600;
+    }
+    .log-box {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      line-height: 1.45;
+      background: var(--term-bg);
+      color: var(--term-fg);
+      border-radius: 5px;
+      padding: 0.65rem 0.7rem;
+      white-space: pre-wrap;
+      min-height: 10rem;
+      max-height: 18rem;
+      overflow: auto;
+    }
+    .exec-box {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      background: var(--bg);
+      border: 1px dashed var(--line);
+      border-radius: 5px;
+      padding: 0.85rem;
+      color: var(--ink-muted);
+      text-align: center;
+    }
+    .pill {
+      display: inline-block;
+      font-size: 0.65rem;
+      font-family: var(--font-mono);
+      padding: 0.1rem 0.4rem;
+      border-radius: 3px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .toast {
+      position: fixed;
+      bottom: 1rem;
+      right: 1rem;
+      background: var(--ink);
+      color: #f5f2ea;
+      font-size: 0.8rem;
+      padding: 0.55rem 0.85rem;
+      border-radius: 5px;
+      opacity: 0;
+      transform: translateY(0.4rem);
+      transition: opacity 0.2s, transform 0.2s;
+      pointer-events: none;
+      z-index: 50;
+      max-width: 22rem;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    @media (max-width: 720px) {
+      .workspace.has-detail { grid-template-columns: 1fr; }
+      .detail { border-left: none; border-top: 1px solid var(--line); max-height: 40vh; }
+    }
+  </style>
+</head>
+<body>
+  <header class="app-bar">
+    <div class="brand">un<span>kube</span></div>
+    <div class="chip" id="node-chip">node</div>
+    <div class="chip live" id="loop-chip">own event loop</div>
+    <a href="cluster-ui-mockup.html" target="unkube-cluster-infra">← Infra</a>
+  </header>
+
+  <div class="workspace" id="workspace">
+    <section class="panel">
+      <h1 id="title">worker</h1>
+      <p class="sub">
+        Static stub for a node browser tab. Opened via
+        <code>window.open("node-tab.html?name=…")</code> from the cluster Infra page
+        so this tab has a separate JS event loop.
+      </p>
+      <div class="toolbar">
+        <button type="button" class="btn primary" id="btn-start">Start node</button>
+        <button type="button" class="btn" id="btn-restart">Restart</button>
+        <button type="button" class="btn" id="btn-ping">Ping Infra (BC)</button>
+      </div>
+      <div class="term-wrap">
+        <div class="term-bar">
+          <span id="term-label">node · console</span>
+          <span class="live">● live</span>
+        </div>
+        <pre class="term" id="term"></pre>
+      </div>
+      <p class="bc-note">
+        Listens on <code>BroadcastChannel("unkube")</code>. Infra can send
+        <code>focus-pod</code> / <code>focus-node</code>; this tab replies with
+        <code>node-ready</code> and <code>pod-focused</code>.
+      </p>
+    </section>
+
+    <aside class="detail" id="detail" aria-label="Pod detail">
+      <div class="detail-head">
+        <h2 id="detail-name">—</h2>
+        <p><span class="pill" id="detail-ns">ns</span> · <span id="detail-node">node</span> · <span id="detail-status">—</span></p>
+      </div>
+      <div class="detail-body">
+        <div class="detail-tabs">
+          <button type="button" class="detail-tab is-active" data-detail-tab="logs">Logs</button>
+          <button type="button" class="detail-tab" data-detail-tab="exec">Exec</button>
+        </div>
+        <div id="detail-logs">
+          <div class="log-box" id="log-content">Waiting for pod focus…</div>
+        </div>
+        <div id="detail-exec" hidden>
+          <div class="exec-box">
+            Exec placeholder<br />
+            <code style="font-size:0.7rem;opacity:0.8">kubectl exec -it &lt;pod&gt; -n &lt;ns&gt; -- /bin/sh</code>
+            <div style="margin-top:0.75rem">
+              <button type="button" class="btn" id="exec-fake" disabled>Attach (mock)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="toast" id="toast" role="status"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var params = new URLSearchParams(location.search);
+      var name = params.get("name") || "worker-1";
+      document.title = "unkube · " + name;
+      document.getElementById("node-chip").textContent = name;
+      document.getElementById("title").textContent = name;
+      document.getElementById("term-label").textContent = name + " · console";
+
+      var LINES = {
+        "worker-1": [
+          '<span class="dim">$ unkube node start worker-1</span>',
+          '<span class="ok">✓</span> allocating 1 CPU / 1536 Mi',
+          '<span class="ok">✓</span> kubelet ready · containerd 1.7',
+          '<span class="dim">12:41:02</span> node registered with control-plane',
+          '<span class="dim">12:41:08</span> scheduling api-7d4f9c8b6-a1b2c',
+          '<span class="dim">12:41:08</span> scheduling api-7d4f9c8b6-d3e4f',
+          '<span class="dim">12:41:09</span> scheduling web-6c8a2b1e9-g5h6i',
+          '<span class="dim">12:41:10</span> scheduling redis-0 (sts)',
+          '<span class="dim">12:41:11</span> scheduling log-agent-w1 (ds)',
+          '<span class="ok">✓</span> worker-1 Ready · 5 pods'
+        ],
+        "worker-2": [
+          '<span class="dim">$ unkube node start worker-2</span>',
+          '<span class="ok">✓</span> allocating 1 CPU / 1536 Mi',
+          '<span class="ok">✓</span> kubelet ready · containerd 1.7',
+          '<span class="dim">12:41:14</span> node registered with control-plane',
+          '<span class="dim">12:41:18</span> scheduling api-7d4f9c8b6-j7k8l',
+          '<span class="dim">12:41:19</span> scheduling web-6c8a2b1e9-m9n0o',
+          '<span class="dim">12:41:20</span> job migrate-482 completed',
+          '<span class="warn">…</span> cronjob reconcile-orders tick',
+          '<span class="ok">✓</span> worker-2 Ready · 5 pods'
+        ]
+      };
+
+      var LOG_SNIPPETS = {
+        "api-7d4f9c8b6-a1b2c": "2026-12-14T17:41:22Z INFO  listening :8080\n2026-12-14T17:41:22Z INFO  feature checkout.v2=true\n2026-12-14T17:41:23Z INFO  redis ok\n2026-12-14T17:42:01Z INFO  GET /readyz 200",
+        "api-7d4f9c8b6-d3e4f": "2026-12-14T17:41:22Z INFO  listening :8080\n2026-12-14T17:42:01Z INFO  GET /readyz 200",
+        "api-7d4f9c8b6-j7k8l": "2026-12-14T17:41:25Z INFO  listening :8080\n2026-12-14T17:43:02Z INFO  POST /api/checkout 200",
+        "web-6c8a2b1e9-g5h6i": "2026-12-14T17:41:24Z INFO  next ready on :3000\n2026-12-14T17:42:10Z INFO  GET / 200",
+        "web-6c8a2b1e9-m9n0o": "2026-12-14T17:41:26Z INFO  next ready on :3000",
+        "redis-0": "1:M Ready to accept connections\n1:M appendonly enabled",
+        "migrate-482-xk9p2": "migrate up\n→ applied 0004_checkout_v2.up.sql\nOK",
+        "reconcile-orders-29481240-q1w2e": "reconcile start\nscanned 128 orders\ndone",
+        "log-agent-w1": "watching /var/log · node=worker-1",
+        "log-agent-w2": "watching /var/log · node=worker-2"
+      };
+
+      var term = document.getElementById("term");
+      term.innerHTML = (LINES[name] || [
+        '<span class="dim">$ unkube node start ' + name + "</span>",
+        '<span class="ok">✓</span> stub ready'
+      ]).join("\n");
+
+      var workspace = document.getElementById("workspace");
+      var toastEl = document.getElementById("toast");
+      var toastTimer = null;
+      var selected = null;
+      var bc = null;
+
+      function toast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          toastEl.classList.remove("show");
+        }, 2400);
+      }
+
+      function post(msg) {
+        if (!bc) return;
+        msg.from = name;
+        msg.node = name;
+        try {
+          bc.postMessage(msg);
+        } catch (e) {}
+      }
+
+      function setDetailTab(tab) {
+        var tabs = document.querySelectorAll(".detail-tab");
+        for (var i = 0; i < tabs.length; i++) {
+          tabs[i].classList.toggle("is-active", tabs[i].dataset.detailTab === tab);
+        }
+        document.getElementById("detail-logs").hidden = tab !== "logs";
+        document.getElementById("detail-exec").hidden = tab !== "exec";
+      }
+
+      function focusPod(pod, ns, status) {
+        selected = { pod: pod, ns: ns || "default", status: status || "Running" };
+        workspace.classList.add("has-detail");
+        document.getElementById("detail-name").textContent = pod;
+        document.getElementById("detail-ns").textContent = selected.ns;
+        document.getElementById("detail-node").textContent = name;
+        document.getElementById("detail-status").textContent = selected.status;
+        document.getElementById("log-content").textContent =
+          LOG_SNIPPETS[pod] || ("# logs placeholder for " + selected.ns + "/" + pod);
+        document.getElementById("exec-fake").disabled = false;
+        setDetailTab("logs");
+        try {
+          window.focus();
+        } catch (e) {}
+        post({ type: "pod-focused", pod: pod, ns: selected.ns, status: selected.status });
+        toast("Focused " + selected.ns + "/" + pod);
+      }
+
+      if (typeof BroadcastChannel !== "undefined") {
+        bc = new BroadcastChannel("unkube");
+        bc.onmessage = function (ev) {
+          var m = ev.data || {};
+          if (m.from === name) return;
+          if (m.type === "focus-pod" && m.node === name && m.pod) {
+            focusPod(m.pod, m.ns, m.status);
+          } else if (m.type === "focus-node" && m.node === name) {
+            try {
+              window.focus();
+            } catch (e) {}
+            toast("Infra focused this node tab");
+          } else if (m.type === "cluster-hello") {
+            post({ type: "node-ready" });
+          } else if (m.type === "cluster-closing") {
+            term.innerHTML +=
+              '\n<span class="warn">!</span> <span class="dim">Infra page closing — this tab still runs alone</span>';
+          }
+        };
+        post({ type: "node-ready" });
+      }
+
+      document.getElementById("btn-start").addEventListener("click", function () {
+        toast("Would start " + name);
+        post({ type: "node-status", status: "starting" });
+      });
+      document.getElementById("btn-restart").addEventListener("click", function () {
+        toast("Would restart " + name);
+        post({ type: "node-status", status: "restarting" });
+      });
+      document.getElementById("btn-ping").addEventListener("click", function () {
+        post({ type: "ping", at: Date.now() });
+        toast("Pinged Infra over BroadcastChannel");
+      });
+
+      document.getElementById("detail").addEventListener("click", function (e) {
+        var dt = e.target.closest(".detail-tab");
+        if (dt) setDetailTab(dt.dataset.detailTab);
+        if (e.target.id === "exec-fake" && selected) {
+          toast("Exec attach placeholder → " + selected.ns + "/" + selected.pod);
+        }
+      });
+
+      window.addEventListener("beforeunload", function () {
+        post({ type: "node-closed" });
+      });
+    })();
+  </script>
+</body>
+</html>

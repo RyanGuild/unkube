@@ -1,0 +1,1135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <title>unkube · pr-482-checkout · Infra</title>
+  <!-- mock rev 2026-12-14d · hard-refresh if stale -->
+  <style>
+    :root {
+      --bg: #f3f1ec;
+      --bg-panel: #faf9f6;
+      --bg-deep: #e8e4db;
+      --ink: #1c1b19;
+      --ink-muted: #5c584f;
+      --ink-faint: #8a857a;
+      --line: #cfc9bb;
+      --line-soft: #ddd7ca;
+      --accent: #0f6e56;
+      --accent-soft: #d8eee6;
+      --warn: #9a5b12;
+      --ok: #1a7a4c;
+      --surface: #fffef9;
+      --tree-hover: #efebe3;
+      --tree-sel: #ddeee8;
+      --font-ui: "IBM Plex Sans", "Segoe UI", "Helvetica Neue", sans-serif;
+      --font-mono: "IBM Plex Mono", "SF Mono", Menlo, monospace;
+      --sidebar-w: 300px;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      font-family: var(--font-ui);
+      color: var(--ink);
+      background:
+        radial-gradient(1100px 520px at 8% -8%, #fffdf8 0%, transparent 55%),
+        radial-gradient(800px 420px at 100% 0%, #e7efe9 0%, transparent 48%),
+        var(--bg);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .app-bar {
+      display: flex;
+      align-items: center;
+      gap: 0.85rem;
+      padding: 0.55rem 0.95rem;
+      border-bottom: 1px solid var(--line);
+      background: color-mix(in srgb, var(--bg-panel) 90%, transparent);
+      flex-shrink: 0;
+    }
+    .brand { font-weight: 650; letter-spacing: -0.02em; font-size: 0.95rem; }
+    .brand span { color: var(--accent); }
+    .chip {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--ink-muted);
+      background: var(--bg-deep);
+      border: 1px solid var(--line-soft);
+      padding: 0.18rem 0.5rem;
+      border-radius: 4px;
+    }
+    .dot {
+      width: 0.45rem; height: 0.45rem; border-radius: 50%;
+      background: var(--ok); display: inline-block;
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent);
+      margin-right: 0.3rem;
+    }
+    .app-bar .meta {
+      margin-left: auto;
+      font-size: 0.7rem;
+      color: var(--ink-faint);
+      font-family: var(--font-mono);
+    }
+
+    /* —— NODE STATUS (elevated) —— */
+    .node-status {
+      flex-shrink: 0;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface);
+      padding: 0.75rem 0.95rem 0.9rem;
+    }
+    .node-status-label {
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--ink-faint);
+      font-weight: 650;
+      margin: 0 0 0.55rem;
+    }
+    .node-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.65rem;
+    }
+    .node-card {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      min-width: 14.5rem;
+      flex: 1 1 14.5rem;
+      max-width: 22rem;
+      padding: 0.7rem 0.85rem;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background:
+        linear-gradient(180deg, #fff 0%, var(--bg-panel) 100%);
+    }
+    .node-card.cp {
+      border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+      background: linear-gradient(180deg, #f3faf7 0%, var(--bg-panel) 100%);
+    }
+    .node-card .info { flex: 1; min-width: 0; }
+    .node-card .name {
+      font-weight: 650;
+      font-size: 0.92rem;
+      letter-spacing: -0.02em;
+    }
+    .node-card .role {
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      color: var(--ink-faint);
+      margin-top: 0.1rem;
+    }
+    .node-card .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      margin-top: 0.35rem;
+      font-size: 0.75rem;
+      color: var(--ok);
+      font-weight: 600;
+    }
+    .node-card .status.idle { color: var(--ink-muted); font-weight: 500; }
+    .node-card .status .dot.idle {
+      background: var(--ink-faint);
+      box-shadow: none;
+    }
+
+    .node-btn {
+      appearance: none;
+      width: 3rem;
+      height: 3rem;
+      border-radius: 50%;
+      border: 2px solid var(--accent);
+      background: var(--accent);
+      color: #fff;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 28%, transparent);
+      transition: transform 0.12s ease, filter 0.12s ease, background 0.12s, border-color 0.12s;
+    }
+    .node-btn:hover:not(:disabled) { transform: scale(1.05); filter: brightness(1.06); }
+    .node-btn:active:not(:disabled) { transform: scale(0.97); }
+    .node-btn svg { width: 1.15rem; height: 1.15rem; }
+    .node-btn.is-play svg { margin-left: 0.12rem; }
+    .node-btn.is-stop {
+      background: var(--ink);
+      border-color: var(--ink);
+      box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 22%, transparent);
+    }
+    .node-btn.is-stop svg { width: 0.95rem; height: 0.95rem; margin-left: 0; }
+    .node-btn:disabled {
+      background: var(--bg-deep);
+      border-color: var(--line);
+      color: var(--ink-faint);
+      box-shadow: none;
+      cursor: not-allowed;
+    }
+    .play-note {
+      font-size: 0.62rem;
+      font-family: var(--font-mono);
+      color: var(--ink-faint);
+      text-align: center;
+      margin-top: 0.2rem;
+      max-width: 3.4rem;
+      line-height: 1.2;
+    }
+    .play-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.15rem;
+    }
+
+    /* —— body: tree + detail —— */
+    .body {
+      flex: 1;
+      display: grid;
+      grid-template-columns: var(--sidebar-w) 1fr;
+      min-height: 0;
+    }
+
+    .sidebar {
+      border-right: 1px solid var(--line);
+      background: var(--bg-panel);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .sidebar-head {
+      padding: 0.6rem 0.75rem 0.35rem;
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-faint);
+      font-weight: 650;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+    }
+    .sidebar-head .hint-inline {
+      font-size: 0.62rem;
+      text-transform: none;
+      letter-spacing: 0;
+      font-weight: 400;
+      color: var(--ink-faint);
+    }
+    .tree {
+      flex: 1;
+      overflow: auto;
+      padding: 0.1rem 0.4rem 1rem;
+      font-size: 0.8rem;
+      line-height: 1.3;
+    }
+    .tree details { margin: 0; }
+    .tree summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 0.3rem;
+      padding: 0.26rem 0.35rem;
+      border-radius: 4px;
+      user-select: none;
+    }
+    .tree summary::-webkit-details-marker { display: none; }
+    .tree summary:hover { background: var(--tree-hover); }
+    .twisty {
+      width: 0.65rem;
+      color: var(--ink-faint);
+      font-family: var(--font-mono);
+      font-size: 0.62rem;
+      transition: transform 0.12s ease;
+      flex-shrink: 0;
+    }
+    .tree details[open] > summary .twisty { transform: rotate(90deg); }
+    .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .kind {
+      font-size: 0.62rem;
+      color: var(--ink-faint);
+      font-family: var(--font-mono);
+      flex-shrink: 0;
+    }
+    .children {
+      padding-left: 0.75rem;
+      border-left: 1px solid var(--line-soft);
+      margin-left: 0.65rem;
+    }
+    .tree-item {
+      display: flex;
+      align-items: center;
+      gap: 0.3rem;
+      padding: 0.24rem 0.35rem;
+      border-radius: 4px;
+      cursor: pointer;
+      border: none;
+      background: transparent;
+      width: 100%;
+      text-align: left;
+      font: inherit;
+      color: inherit;
+    }
+    .tree-item:hover { background: var(--tree-hover); }
+    .tree-item.is-selected {
+      background: var(--tree-sel);
+      outline: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+    }
+    .group-label {
+      font-size: 0.65rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--ink-faint);
+      font-weight: 650;
+      padding: 0.45rem 0.35rem 0.15rem;
+    }
+    .foot-hint {
+      margin: 0.5rem 0.65rem 0.75rem;
+      padding: 0.5rem 0.6rem;
+      font-size: 0.7rem;
+      color: var(--ink-muted);
+      background: var(--bg-deep);
+      border-radius: 4px;
+      border: 1px solid var(--line-soft);
+      line-height: 1.4;
+    }
+    .foot-hint code {
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      background: #fff;
+      padding: 0.05rem 0.2rem;
+      border-radius: 3px;
+    }
+
+    .main {
+      min-width: 0;
+      min-height: 0;
+      overflow: auto;
+      background: var(--surface);
+      padding: 1rem 1.2rem 1.75rem;
+    }
+    .empty {
+      color: var(--ink-muted);
+      font-size: 0.88rem;
+      max-width: 36rem;
+      line-height: 1.45;
+    }
+    .empty h1 {
+      margin: 0 0 0.35rem;
+      font-size: 1.15rem;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+    .detail-card h1 {
+      margin: 0 0 0.2rem;
+      font-size: 1.15rem;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      font-family: var(--font-mono);
+      word-break: break-all;
+    }
+    .badge {
+      display: inline-block;
+      font-size: 0.65rem;
+      font-family: var(--font-mono);
+      padding: 0.12rem 0.4rem;
+      border-radius: 3px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      margin-right: 0.35rem;
+    }
+    .detail-sub {
+      margin: 0.35rem 0 1rem;
+      color: var(--ink-muted);
+      font-size: 0.82rem;
+    }
+    .kv {
+      display: grid;
+      grid-template-columns: 8.5rem 1fr;
+      gap: 0.35rem 0.75rem;
+      font-size: 0.82rem;
+      margin-bottom: 1rem;
+    }
+    .kv dt {
+      color: var(--ink-faint);
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      padding-top: 0.12rem;
+    }
+    .kv dd { margin: 0; }
+    .pre {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      line-height: 1.45;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 0.75rem 0.85rem;
+      white-space: pre-wrap;
+      overflow: auto;
+      max-height: 22rem;
+    }
+    .actions { display: flex; gap: 0.45rem; flex-wrap: wrap; margin-top: 0.85rem; }
+    .btn {
+      appearance: none;
+      font: inherit;
+      font-size: 0.78rem;
+      padding: 0.35rem 0.7rem;
+      border-radius: 4px;
+      border: 1px solid var(--line);
+      background: var(--bg-panel);
+      cursor: pointer;
+    }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn:disabled { opacity: 0.45; cursor: default; }
+
+    .toast {
+      position: fixed;
+      bottom: 1rem;
+      right: 1rem;
+      background: var(--ink);
+      color: #f5f2ea;
+      font-size: 0.8rem;
+      padding: 0.55rem 0.85rem;
+      border-radius: 5px;
+      opacity: 0;
+      transform: translateY(0.35rem);
+      transition: opacity 0.2s, transform 0.2s;
+      pointer-events: none;
+      z-index: 50;
+      max-width: 26rem;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    @media (max-width: 860px) {
+      .body { grid-template-columns: 1fr; }
+      .sidebar { max-height: 42vh; border-right: none; border-bottom: 1px solid var(--line); }
+    }
+  </style>
+</head>
+<body>
+  <header class="app-bar">
+    <div class="brand">un<span>kube</span></div>
+    <div class="chip"><span class="dot" aria-hidden="true"></span>pr-482-checkout</div>
+    <div class="chip">Infra</div>
+    <div class="meta">rev 2026-12-14d · 2 CPU · 3072 Mi · autostart</div>
+  </header>
+
+  <!-- 1. Elevated NODE STATUS — Ready → Stop, Unready → Play -->
+  <section class="node-status" aria-label="Node status">
+    <p class="node-status-label">Node status</p>
+    <div class="node-row">
+      <div class="node-card cp" data-node="control-plane" data-ready="true">
+        <div class="info">
+          <div class="name">control-plane</div>
+          <div class="role">role=control-plane · Infra page</div>
+          <div class="status" data-status><span class="dot"></span>Ready</div>
+        </div>
+        <div class="play-wrap">
+          <button type="button" class="node-btn is-stop" disabled title="Control-plane stays on this Infra page" aria-label="Control-plane stays on Infra">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>
+          </button>
+          <span class="play-note">on Infra</span>
+        </div>
+      </div>
+
+      <div class="node-card" data-node="worker-1" data-ready="true">
+        <div class="info">
+          <div class="name">worker-1</div>
+          <div class="role">role=worker · separate browser tab</div>
+          <div class="status" data-status><span class="dot"></span>Ready</div>
+        </div>
+        <div class="play-wrap">
+          <button type="button" class="node-btn is-stop" data-node-action="worker-1" title="Stop worker-1" aria-label="Stop worker-1">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>
+          </button>
+          <span class="play-note" data-action-note>stop</span>
+        </div>
+      </div>
+
+      <div class="node-card" data-node="worker-2" data-ready="false">
+        <div class="info">
+          <div class="name">worker-2</div>
+          <div class="role">role=worker · separate browser tab</div>
+          <div class="status idle" data-status><span class="dot idle"></span>NotReady</div>
+        </div>
+        <div class="play-wrap">
+          <button type="button" class="node-btn is-play" data-node-action="worker-2" title="Start worker-2 in a new browser tab" aria-label="Start worker-2 in new browser tab">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+          </button>
+          <span class="play-note" data-action-note>start · new tab</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="body">
+    <!-- 2. Resource tree -->
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <span>Resources</span>
+        <span class="hint-inline">dream-cluster</span>
+      </div>
+      <nav class="tree" id="tree" aria-label="Kubernetes resources">
+
+        <details open>
+          <summary>
+            <span class="twisty">▶</span>
+            <span class="label">pr-482-checkout</span>
+            <span class="kind">cluster</span>
+          </summary>
+          <div class="children">
+
+            <!-- Cluster-scoped -->
+            <div class="group-label">Cluster-scoped</div>
+
+            <details open>
+              <summary><span class="twisty">▶</span><span class="label">Nodes</span><span class="kind">3</span></summary>
+              <div class="children">
+                <button type="button" class="tree-item" data-kind="Node" data-name="control-plane" data-scope="cluster" data-extra='{"role":"control-plane","status":"Ready","cpus":"shared","note":"Lives on Infra; play disabled"}'>
+                  <span class="label">control-plane</span><span class="kind">node</span>
+                </button>
+                <button type="button" class="tree-item" data-kind="Node" data-name="worker-1" data-scope="cluster" data-extra='{"role":"worker","status":"Ready","note":"Ready → Stop button"}'>
+                  <span class="label">worker-1</span><span class="kind">node</span>
+                </button>
+                <button type="button" class="tree-item" data-kind="Node" data-name="worker-2" data-scope="cluster" data-extra='{"role":"worker","status":"NotReady","note":"NotReady → Play opens node-tab.html"}'>
+                  <span class="label">worker-2</span><span class="kind">node</span>
+                </button>
+              </div>
+            </details>
+
+            <details>
+              <summary><span class="twisty">▶</span><span class="label">ClusterRoles</span><span class="kind">1</span></summary>
+              <div class="children">
+                <button type="button" class="tree-item" data-kind="ClusterRole" data-name="metrics-scrape" data-scope="cluster" data-extra='{"rules":"nodes,pods,services,endpoints → get,list,watch","apiGroups":""}'>
+                  <span class="label">metrics-scrape</span><span class="kind">cr</span>
+                </button>
+              </div>
+            </details>
+
+            <details>
+              <summary><span class="twisty">▶</span><span class="label">ClusterRoleBindings</span><span class="kind">1</span></summary>
+              <div class="children">
+                <button type="button" class="tree-item" data-kind="ClusterRoleBinding" data-name="prometheus-scrape" data-scope="cluster" data-extra='{"role":"metrics-scrape","subject":"sa:prometheus:observability"}'>
+                  <span class="label">prometheus-scrape</span><span class="kind">crb</span>
+                </button>
+              </div>
+            </details>
+
+            <details>
+              <summary><span class="twisty">▶</span><span class="label">StorageClasses</span><span class="kind">1</span></summary>
+              <div class="children">
+                <button type="button" class="tree-item" data-kind="StorageClass" data-name="local-path" data-scope="cluster" data-extra='{"provisioner":"rancher.io/local-path","default":true}'>
+                  <span class="label">local-path</span><span class="kind">sc</span>
+                </button>
+              </div>
+            </details>
+
+            <details>
+              <summary><span class="twisty">▶</span><span class="label">Manifests / CRDs</span><span class="kind">escape</span></summary>
+              <div class="children">
+                <button type="button" class="tree-item" data-kind="Manifest" data-name="escape-hatch" data-scope="cluster" data-extra='{"docs":"IngressClass/traefik + Certificate/checkout-tls","note":"unkube-manifest multi-doc YAML"}'>
+                  <span class="label">escape-hatch</span><span class="kind">manifest</span>
+                </button>
+              </div>
+            </details>
+
+            <!-- Namespaces -->
+            <div class="group-label">Namespaces</div>
+
+            <details open>
+              <summary><span class="twisty">▶</span><span class="label">checkout</span><span class="kind">ns</span></summary>
+              <div class="children">
+                <button type="button" class="tree-item" data-kind="Namespace" data-name="checkout" data-scope="cluster" data-extra='{"status":"Active","workloads":"api,web,redis,migrate,reconcile-orders"}'>
+                  <span class="label">checkout</span><span class="kind">Namespace</span>
+                </button>
+
+                <details open>
+                  <summary><span class="twisty">▶</span><span class="label">ServiceAccounts</span><span class="kind">1</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="ServiceAccount" data-name="checkout-api" data-ns="checkout" data-extra='{}'>
+                      <span class="label">checkout-api</span><span class="kind">sa</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">Roles</span><span class="kind">1</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="Role" data-name="checkout-reader" data-ns="checkout" data-extra='{"rules":"configmaps,secrets → get,list,watch"}'>
+                      <span class="label">checkout-reader</span><span class="kind">role</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">RoleBindings</span><span class="kind">1</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="RoleBinding" data-name="checkout-api-reader" data-ns="checkout" data-extra='{"role":"checkout-reader","subject":"sa:checkout-api"}'>
+                      <span class="label">checkout-api-reader</span><span class="kind">rb</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">ConfigMaps</span><span class="kind">1</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="ConfigMap" data-name="api-config" data-ns="checkout" data-extra='{"type":"env","keys":"LOG_LEVEL, FEATURE_FLAGS, REDIS_URL"}'>
+                      <span class="label">api-config</span><span class="kind">cm</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">Secrets</span><span class="kind">2</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="Secret" data-name="stripe" data-ns="checkout" data-extra='{"type":"Opaque","keys":"STRIPE_KEY"}'>
+                      <span class="label">stripe</span><span class="kind">secret</span>
+                    </button>
+                    <button type="button" class="tree-item" data-kind="Secret" data-name="registry-pull" data-ns="checkout" data-extra='{"type":"kubernetes.io/dockerconfigjson","from":"ci://dockerconfig"}'>
+                      <span class="label">registry-pull</span><span class="kind">secret</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details open>
+                  <summary><span class="twisty">▶</span><span class="label">Deployments</span><span class="kind">2</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="Deployment" data-name="api" data-ns="checkout" data-extra='{"replicas":"3","image":"ghcr.io/acme/checkout-api:pr-482","port":"8080","sa":"checkout-api"}'>
+                      <span class="label">api</span><span class="kind">deploy</span>
+                    </button>
+                    <button type="button" class="tree-item" data-kind="Deployment" data-name="web" data-ns="checkout" data-extra='{"replicas":"2","image":"ghcr.io/acme/checkout-web:pr-482","port":"3000"}'>
+                      <span class="label">web</span><span class="kind">deploy</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">StatefulSets</span><span class="kind">1</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="StatefulSet" data-name="redis" data-ns="checkout" data-extra='{"replicas":"1","image":"redis:7-alpine","port":"6379","serviceName":"redis","pvc":"data 1Gi"}'>
+                      <span class="label">redis</span><span class="kind">sts</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">DaemonSets</span><span class="kind">0</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="DaemonSet" data-name="(none in checkout)" data-ns="checkout" data-extra='{"note":"log-agent lives in observability"}' disabled style="opacity:0.55">
+                      <span class="label">(none)</span><span class="kind">ds</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">Jobs</span><span class="kind">1</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="Job" data-name="migrate" data-ns="checkout" data-extra='{"image":"ghcr.io/acme/checkout-api:pr-482","restartPolicy":"OnFailure","cmd":"/api migrate up"}'>
+                      <span class="label">migrate</span><span class="kind">job</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">CronJobs</span><span class="kind">1</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="CronJob" data-name="reconcile-orders" data-ns="checkout" data-extra='{"schedule":"*/5 * * * *","image":"ghcr.io/acme/checkout-api:pr-482","cmd":"/api reconcile"}'>
+                      <span class="label">reconcile-orders</span><span class="kind">cj</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details open>
+                  <summary><span class="twisty">▶</span><span class="label">Services</span><span class="kind">3</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="Service" data-name="api" data-ns="checkout" data-extra='{"select":"api","port":"8080","type":"ClusterIP"}'>
+                      <span class="label">api</span><span class="kind">svc</span>
+                    </button>
+                    <button type="button" class="tree-item" data-kind="Service" data-name="web" data-ns="checkout" data-extra='{"select":"web","port":"3000","type":"NodePort","nodePort":"30080"}'>
+                      <span class="label">web</span><span class="kind">svc</span>
+                    </button>
+                    <button type="button" class="tree-item" data-kind="Service" data-name="redis" data-ns="checkout" data-extra='{"select":"redis","port":"6379","clusterIP":"None"}'>
+                      <span class="label">redis</span><span class="kind">svc</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">Ingresses</span><span class="kind">1</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="Ingress" data-name="checkout" data-ns="checkout" data-extra='{"class":"traefik","host":"checkout.localhost","paths":"/ → web:3000, /api → api:8080","tls":"checkout-tls"}'>
+                      <span class="label">checkout</span><span class="kind">ing</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">NetworkPolicies</span><span class="kind">1</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="NetworkPolicy" data-name="api-ingress" data-ns="checkout" data-extra='{"pod":"api","allow":"from-pod=web:8080; from-ns=observability:8080"}'>
+                      <span class="label">api-ingress</span><span class="kind">netpol</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">HPAs</span><span class="kind">1</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="HorizontalPodAutoscaler" data-name="api" data-ns="checkout" data-extra='{"target":"deploy/api","min":"2","max":"6","cpu":"70"}'>
+                      <span class="label">api</span><span class="kind">hpa</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">PDBs</span><span class="kind">1</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="PodDisruptionBudget" data-name="api" data-ns="checkout" data-extra='{"select":"api","minAvailable":"1"}'>
+                      <span class="label">api</span><span class="kind">pdb</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">LimitRanges</span><span class="kind">1</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="LimitRange" data-name="defaults" data-ns="checkout" data-extra='{"defaultCpu":"100m","defaultMemory":"128Mi","requestCpu":"50m","requestMemory":"64Mi"}'>
+                      <span class="label">defaults</span><span class="kind">lr</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">ResourceQuotas</span><span class="kind">1</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="ResourceQuota" data-name="checkout" data-ns="checkout" data-extra='{"requests.cpu":"4","requests.memory":"4Gi","pods":"40"}'>
+                      <span class="label">checkout</span><span class="kind">quota</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">PVCs</span><span class="kind">2</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="PersistentVolumeClaim" data-name="data-redis-0" data-ns="checkout" data-extra='{"size":"1Gi","accessModes":"ReadWriteOnce","from":"sts/redis volumeClaimTemplate"}'>
+                      <span class="label">data-redis-0</span><span class="kind">pvc</span>
+                    </button>
+                    <button type="button" class="tree-item" data-kind="PersistentVolumeClaim" data-name="report-scratch" data-ns="checkout" data-extra='{"size":"2Gi","storageClass":"local-path"}'>
+                      <span class="label">report-scratch</span><span class="kind">pvc</span>
+                    </button>
+                  </div>
+                </details>
+              </div>
+            </details>
+
+            <details open>
+              <summary><span class="twisty">▶</span><span class="label">observability</span><span class="kind">ns</span></summary>
+              <div class="children">
+                <button type="button" class="tree-item" data-kind="Namespace" data-name="observability" data-scope="cluster" data-extra='{"status":"Active"}'>
+                  <span class="label">observability</span><span class="kind">Namespace</span>
+                </button>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">ServiceAccounts</span><span class="kind">1</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="ServiceAccount" data-name="prometheus" data-ns="observability" data-extra='{}'>
+                      <span class="label">prometheus</span><span class="kind">sa</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">Roles</span><span class="kind">0</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" disabled style="opacity:0.55" data-kind="Role" data-name="(none)" data-ns="observability" data-extra='{}'>
+                      <span class="label">(none)</span><span class="kind">role</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">RoleBindings</span><span class="kind">0</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" disabled style="opacity:0.55" data-kind="RoleBinding" data-name="(none)" data-ns="observability" data-extra='{}'>
+                      <span class="label">(none)</span><span class="kind">rb</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">ConfigMaps</span><span class="kind">1</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="ConfigMap" data-name="prom-config" data-ns="observability" data-extra='{"type":"yaml","key":"prometheus.yml"}'>
+                      <span class="label">prom-config</span><span class="kind">cm</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">Secrets</span><span class="kind">0</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" disabled style="opacity:0.55" data-kind="Secret" data-name="(none)" data-ns="observability" data-extra='{}'>
+                      <span class="label">(none)</span><span class="kind">secret</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details open>
+                  <summary><span class="twisty">▶</span><span class="label">Deployments</span><span class="kind">1</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="Deployment" data-name="prometheus" data-ns="observability" data-extra='{"replicas":"1","image":"prom/prometheus:v2.54.1","port":"9090"}'>
+                      <span class="label">prometheus</span><span class="kind">deploy</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">StatefulSets</span><span class="kind">0</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" disabled style="opacity:0.55" data-kind="StatefulSet" data-name="(none)" data-ns="observability" data-extra='{}'>
+                      <span class="label">(none)</span><span class="kind">sts</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details open>
+                  <summary><span class="twisty">▶</span><span class="label">DaemonSets</span><span class="kind">1</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="DaemonSet" data-name="log-agent" data-ns="observability" data-extra='{"image":"ghcr.io/acme/log-agent:1.4.2","hostPath":"/var/log","toleration":"Exists/NoSchedule"}'>
+                      <span class="label">log-agent</span><span class="kind">ds</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">Jobs</span><span class="kind">0</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" disabled style="opacity:0.55" data-kind="Job" data-name="(none)" data-ns="observability" data-extra='{}'>
+                      <span class="label">(none)</span><span class="kind">job</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">CronJobs</span><span class="kind">0</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" disabled style="opacity:0.55" data-kind="CronJob" data-name="(none)" data-ns="observability" data-extra='{}'>
+                      <span class="label">(none)</span><span class="kind">cj</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details open>
+                  <summary><span class="twisty">▶</span><span class="label">Services</span><span class="kind">1</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" data-kind="Service" data-name="prometheus" data-ns="observability" data-extra='{"select":"prometheus","type":"NodePort","port":"9090","nodePort":"30090"}'>
+                      <span class="label">prometheus</span><span class="kind">svc</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">Ingresses</span><span class="kind">0</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" disabled style="opacity:0.55" data-kind="Ingress" data-name="(none)" data-ns="observability" data-extra='{}'>
+                      <span class="label">(none)</span><span class="kind">ing</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">NetworkPolicies</span><span class="kind">0</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" disabled style="opacity:0.55" data-kind="NetworkPolicy" data-name="(none)" data-ns="observability" data-extra='{}'>
+                      <span class="label">(none)</span><span class="kind">netpol</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">HPAs</span><span class="kind">0</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" disabled style="opacity:0.55" data-kind="HorizontalPodAutoscaler" data-name="(none)" data-ns="observability" data-extra='{}'>
+                      <span class="label">(none)</span><span class="kind">hpa</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">PDBs</span><span class="kind">0</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" disabled style="opacity:0.55" data-kind="PodDisruptionBudget" data-name="(none)" data-ns="observability" data-extra='{}'>
+                      <span class="label">(none)</span><span class="kind">pdb</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">LimitRanges</span><span class="kind">0</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" disabled style="opacity:0.55" data-kind="LimitRange" data-name="(none)" data-ns="observability" data-extra='{}'>
+                      <span class="label">(none)</span><span class="kind">lr</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">ResourceQuotas</span><span class="kind">0</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" disabled style="opacity:0.55" data-kind="ResourceQuota" data-name="(none)" data-ns="observability" data-extra='{}'>
+                      <span class="label">(none)</span><span class="kind">quota</span>
+                    </button>
+                  </div>
+                </details>
+
+                <details>
+                  <summary><span class="twisty">▶</span><span class="label">PVCs</span><span class="kind">0</span></summary>
+                  <div class="children">
+                    <button type="button" class="tree-item" disabled style="opacity:0.55" data-kind="PersistentVolumeClaim" data-name="(none)" data-ns="observability" data-extra='{}'>
+                      <span class="label">(none)</span><span class="kind">pvc</span>
+                    </button>
+                  </div>
+                </details>
+              </div>
+            </details>
+
+          </div>
+        </details>
+      </nav>
+      <p class="foot-hint">
+        No virtual worker tabs. Play → <code>window.open("node-tab.html?name=…")</code>.
+        Select any resource for the details pane.
+      </p>
+    </aside>
+
+    <main class="main" id="detail">
+      <div class="empty" id="detail-empty">
+        <h1>Infra · resources</h1>
+        <p>
+          Select a resource in the tree. Control-plane stays on this page.
+          Workers: <strong>Ready → Stop</strong>, <strong>NotReady → Play</strong> (Play opens a real browser tab).
+        </p>
+      </div>
+      <div class="detail-card" id="detail-card" hidden></div>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var ICON_PLAY =
+        '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+      var ICON_STOP =
+        '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>';
+
+      var nodeWindows = {};
+      var toastEl = document.getElementById("toast");
+      var toastTimer = null;
+      var detailEmpty = document.getElementById("detail-empty");
+      var detailCard = document.getElementById("detail-card");
+      var bc = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("unkube") : null;
+
+      function toast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          toastEl.classList.remove("show");
+        }, 2800);
+      }
+
+      function nodeUrl(name) {
+        return "node-tab.html?name=" + encodeURIComponent(name);
+      }
+
+      function isReady(name) {
+        var card = document.querySelector('.node-card[data-node="' + name + '"]');
+        return card && card.getAttribute("data-ready") === "true";
+      }
+
+      function setNodeReady(name, ready) {
+        var card = document.querySelector('.node-card[data-node="' + name + '"]');
+        if (!card || name === "control-plane") return;
+        card.setAttribute("data-ready", ready ? "true" : "false");
+
+        var status = card.querySelector("[data-status]");
+        if (status) {
+          status.classList.toggle("idle", !ready);
+          status.innerHTML = ready
+            ? '<span class="dot"></span>Ready'
+            : '<span class="dot idle"></span>NotReady';
+        }
+
+        var btn = card.querySelector("[data-node-action]");
+        var note = card.querySelector("[data-action-note]");
+        if (btn) {
+          btn.classList.toggle("is-play", !ready);
+          btn.classList.toggle("is-stop", ready);
+          btn.innerHTML = ready ? ICON_STOP : ICON_PLAY;
+          btn.title = ready
+            ? "Stop " + name
+            : "Start " + name + " in a new browser tab";
+          btn.setAttribute(
+            "aria-label",
+            ready ? "Stop " + name : "Start " + name + " in new browser tab"
+          );
+        }
+        if (note) note.textContent = ready ? "stop" : "start · new tab";
+      }
+
+      function startWorker(name) {
+        if (name === "control-plane") {
+          toast("Control-plane stays on Infra (this page)");
+          return;
+        }
+        var winName = "unkube-node-" + name;
+        var w = nodeWindows[name];
+        if (!w || w.closed) {
+          w = window.open(nodeUrl(name), winName);
+          if (!w) {
+            toast("Popup blocked — allow popups or open " + nodeUrl(name));
+            return;
+          }
+          nodeWindows[name] = w;
+        } else {
+          try { w.focus(); } catch (e) {}
+        }
+        setNodeReady(name, true);
+        if (bc) {
+          try {
+            bc.postMessage({ type: "focus-node", node: name, from: "infra" });
+          } catch (e) {}
+        }
+        toast("Started " + name + " → " + nodeUrl(name));
+      }
+
+      function stopWorker(name) {
+        if (name === "control-plane") return;
+        var w = nodeWindows[name];
+        if (w && !w.closed) {
+          try { w.close(); } catch (e) {}
+        }
+        delete nodeWindows[name];
+        setNodeReady(name, false);
+        if (bc) {
+          try {
+            bc.postMessage({ type: "stop-node", node: name, from: "infra" });
+          } catch (e) {}
+        }
+        toast("Stopped " + name);
+      }
+
+      function toggleWorker(name) {
+        if (isReady(name)) stopWorker(name);
+        else startWorker(name);
+      }
+
+      function clearSel() {
+        var items = document.querySelectorAll(".tree-item.is-selected");
+        for (var i = 0; i < items.length; i++) items[i].classList.remove("is-selected");
+      }
+
+      function showDetail(el) {
+        if (el.disabled) return;
+        clearSel();
+        el.classList.add("is-selected");
+
+        var kind = el.dataset.kind;
+        var name = el.dataset.name;
+        var ns = el.dataset.ns || "";
+        var extra = {};
+        try { extra = JSON.parse(el.dataset.extra || "{}"); } catch (e) {}
+
+        detailEmpty.hidden = true;
+        detailCard.hidden = false;
+
+        var rows = "";
+        rows += "<dt>kind</dt><dd>" + kind + "</dd>";
+        rows += "<dt>name</dt><dd>" + name + "</dd>";
+        if (ns) rows += "<dt>namespace</dt><dd>" + ns + "</dd>";
+        else rows += "<dt>scope</dt><dd>cluster</dd>";
+        Object.keys(extra).forEach(function (k) {
+          rows += "<dt>" + k + "</dt><dd>" + String(extra[k]) + "</dd>";
+        });
+
+        var actions = "";
+        if (kind === "Node" && name !== "control-plane" && name.indexOf("(") !== 0) {
+          var ready = isReady(name);
+          actions =
+            '<div class="actions">' +
+            '<button type="button" class="btn primary" data-detail-toggle="' +
+            name +
+            '">' +
+            (ready ? "Stop node" : "Play · open browser tab") +
+            "</button>" +
+            "</div>";
+        }
+        if (kind === "Service") {
+          actions =
+            '<div class="actions">' +
+            '<button type="button" class="btn" data-bridge="' +
+            (ns ? ns + "/" : "") +
+            name +
+            '">Open · HTTP bridge (placeholder)</button>' +
+            "</div>";
+        }
+        if (kind === "Manifest") {
+          actions =
+            '<pre class="pre">apiVersion: networking.k8s.io/v1\nkind: IngressClass\nmetadata:\n  name: traefik\n---\napiVersion: cert-manager.io/v1\nkind: Certificate\nmetadata:\n  name: checkout-tls\n  namespace: checkout\n…</pre>';
+        }
+
+        detailCard.innerHTML =
+          "<h1>" +
+          name +
+          "</h1>" +
+          '<p class="detail-sub"><span class="badge">' +
+          kind +
+          "</span>" +
+          (ns ? " in <code>" + ns + "</code>" : " · cluster-scoped") +
+          "</p>" +
+          '<dl class="kv">' +
+          rows +
+          "</dl>" +
+          actions;
+      }
+
+      document.querySelector(".node-status").addEventListener("click", function (e) {
+        var btn = e.target.closest("[data-node-action]");
+        if (btn && !btn.disabled) toggleWorker(btn.getAttribute("data-node-action"));
+      });
+
+      document.getElementById("tree").addEventListener("click", function (e) {
+        var item = e.target.closest(".tree-item");
+        if (!item || item.disabled) return;
+        e.stopPropagation();
+        showDetail(item);
+      });
+
+      detailCard.addEventListener("click", function (e) {
+        var toggle = e.target.closest("[data-detail-toggle]");
+        if (toggle) {
+          toggleWorker(toggle.getAttribute("data-detail-toggle"));
+          // refresh detail action label
+          var sel = document.querySelector(".tree-item.is-selected");
+          if (sel) showDetail(sel);
+          return;
+        }
+        var bridge = e.target.closest("[data-bridge]");
+        if (bridge) {
+          toast("HTTP bridge placeholder → " + bridge.getAttribute("data-bridge"));
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

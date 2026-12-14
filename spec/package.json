@@ -1,0 +1,13 @@
+{
+  "name": "@unkube/html-elements-spec",
+  "version": "0.0.0",
+  "private": true,
+  "description": "TypeScript / JSX typings for unkube HTML custom elements (no runtime).",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}
