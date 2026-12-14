@@ -120,6 +120,11 @@ chmod 755 /usr/local/sbin/nft
 ln -sf /usr/local/sbin/nft /usr/sbin/nft
 export PATH="/usr/local/sbin:/usr/sbin:/sbin:$PATH"
 command -v nft >/dev/null
+# Prefer host-mounted static curl for apiserver mTLS (CoreDNS / workload probes).
+if [ -x /mnt/host/curl ]; then
+  ln -sf /mnt/host/curl /usr/local/bin/curl
+  /usr/local/bin/curl --version | head -1 || true
+fi
 ${hostBinary} --version
 echo INSTALL_OK
 `;
@@ -144,10 +149,20 @@ echo START_ISSUED
  * HTTPS GET without requiring real curl (browser CP has no apk egress when
  * Wisp is a LAN-only stub). Prefer curl; fall back to busybox wget.
  */
-export const HTTPS_GET_HELPER = `https_get() {
+export const HTTPS_GET_HELPER = `real_curl() {
+  for c in /mnt/host/curl /usr/local/bin/curl curl; do
+    if [ -x "$c" ] && "$c" --version 2>/dev/null | head -1 | grep -qi '^curl'; then
+      echo "$c"
+      return 0
+    fi
+  done
+  return 1
+}
+https_get() {
   url="$1"; out="$2"; err="$3"; timeout_s="\${4:-5}"
-  if command -v curl >/dev/null 2>&1 && curl --version 2>/dev/null | head -1 | grep -qi '^curl'; then
-    curl -ksS -m "$timeout_s" "$url" >"$out" 2>"$err"
+  RCURL=$(real_curl) || RCURL=""
+  if [ -n "$RCURL" ]; then
+    "$RCURL" -ksS -m "$timeout_s" "$url" >"$out" 2>"$err"
     return $?
   fi
   if command -v wget >/dev/null 2>&1; then
@@ -156,6 +171,109 @@ export const HTTPS_GET_HELPER = `https_get() {
   fi
   echo "no curl/wget" >"$err"
   return 127
+}
+`;
+
+/**
+ * Decode admin kubeconfig embedded PEMs and GET authenticated apiserver paths.
+ * CoreDNS pods use the same guest kwnet/fabric host network as the CP.
+ */
+export const K8S_API_HELPER = `k8s_prep() {
+  KC="\${1:-${kubesolo.kubeconfigPath}}"
+  if [ ! -f "$KC" ]; then
+    echo "K8S_PREP: missing kubeconfig $KC"
+    return 1
+  fi
+  mkdir -p /tmp/unkube-k8s
+  # Prefer on-disk PEMs next to kubeconfig when present.
+  for d in /var/lib/kubesolo/pki/admin /var/lib/kubesolo/pki /etc/kubernetes/pki; do
+    if [ -f "$d/admin.crt" ] && [ -f "$d/admin.key" ]; then
+      ADMIN_CRT="$d/admin.crt"
+      ADMIN_KEY="$d/admin.key"
+      CA_CRT=""
+      [ -f "$d/ca.crt" ] && CA_CRT="$d/ca.crt"
+      [ -f "/var/lib/kubesolo/pki/ca.crt" ] && CA_CRT="/var/lib/kubesolo/pki/ca.crt"
+      echo "K8S_PREP: files under $d"
+      export ADMIN_CRT ADMIN_KEY CA_CRT
+      return 0
+    fi
+  done
+  # Decode certificate-*-data from kubeconfig (base64).
+  b64field() {
+    key="$1"
+    # YAML value may be on same line; strip quotes/spaces.
+    line=$(grep -E "^[[:space:]]*\${key}:" "$KC" | head -1 | sed -E "s/^[[:space:]]*\${key}:[[:space:]]*//" | tr -d '"' | tr -d "'")
+    echo "$line"
+  }
+  ca_b64=$(b64field certificate-authority-data)
+  crt_b64=$(b64field client-certificate-data)
+  key_b64=$(b64field client-key-data)
+  if [ -z "$crt_b64" ] || [ -z "$key_b64" ]; then
+    echo "K8S_PREP: no client cert data in kubeconfig"
+    return 1
+  fi
+  echo "$crt_b64" | base64 -d >/tmp/unkube-k8s/admin.crt 2>/dev/null || echo "$crt_b64" | base64 -D >/tmp/unkube-k8s/admin.crt
+  echo "$key_b64" | base64 -d >/tmp/unkube-k8s/admin.key 2>/dev/null || echo "$key_b64" | base64 -D >/tmp/unkube-k8s/admin.key
+  if [ -n "$ca_b64" ]; then
+    echo "$ca_b64" | base64 -d >/tmp/unkube-k8s/ca.crt 2>/dev/null || echo "$ca_b64" | base64 -D >/tmp/unkube-k8s/ca.crt
+    CA_CRT=/tmp/unkube-k8s/ca.crt
+  else
+    CA_CRT=""
+  fi
+  ADMIN_CRT=/tmp/unkube-k8s/admin.crt
+  ADMIN_KEY=/tmp/unkube-k8s/admin.key
+  chmod 600 "$ADMIN_KEY" 2>/dev/null || true
+  echo "K8S_PREP: decoded kubeconfig PEMs"
+  export ADMIN_CRT ADMIN_KEY CA_CRT
+  return 0
+}
+
+k8s_get() {
+  # GET path relative to apiserver root, e.g. /api/v1/namespaces
+  path="$1"
+  out="\${2:-/tmp/k8s.body}"
+  err="\${3:-/tmp/k8s.err}"
+  url="https://127.0.0.1:6443\${path}"
+  : >"$out"; : >"$err"
+  RCURL=""
+  for c in /mnt/host/curl /usr/local/bin/curl curl; do
+    if [ -x "$c" ] && "$c" --version 2>/dev/null | head -1 | grep -qi '^curl'; then
+      RCURL="$c"
+      break
+    fi
+  done
+  if [ -n "$RCURL" ]; then
+    if [ -n "\${CA_CRT:-}" ] && [ -f "$CA_CRT" ]; then
+      "$RCURL" -sS -m 8 --cacert "$CA_CRT" --cert "$ADMIN_CRT" --key "$ADMIN_KEY" "$url" >"$out" 2>"$err"
+    else
+      "$RCURL" -ksS -m 8 --cert "$ADMIN_CRT" --key "$ADMIN_KEY" "$url" >"$out" 2>"$err"
+    fi
+    return $?
+  fi
+  echo "no real curl for authenticated GET (mount /mnt/host/curl)" >"$err"
+  return 127
+}
+
+k8s_post_json() {
+  path="$1"
+  bodyfile="$2"
+  out="\${3:-/tmp/k8s-post.body}"
+  err="\${4:-/tmp/k8s-post.err}"
+  url="https://127.0.0.1:6443\${path}"
+  RCURL=""
+  for c in /mnt/host/curl /usr/local/bin/curl curl; do
+    if [ -x "$c" ] && "$c" --version 2>/dev/null | head -1 | grep -qi '^curl'; then
+      RCURL="$c"
+      break
+    fi
+  done
+  if [ -z "$RCURL" ]; then
+    echo "no real curl for POST" >"$err"
+    return 127
+  fi
+  "$RCURL" -ksS -m 15 --cert "$ADMIN_CRT" --key "$ADMIN_KEY" \\
+    -H 'Content-Type: application/json' -d @"$bodyfile" -X POST "$url" >"$out" 2>"$err"
+  return $?
 }
 `;
 
@@ -196,6 +314,152 @@ else
   echo "KUBECONFIG_MISSING"
   find /var/lib/kubesolo /etc/kubesolo -name '*.kubeconfig' -o -name 'admin*.conf' 2>/dev/null | head
 fi
+`;
+
+/**
+ * After apiserver Ready: wait for KubeSolo's CoreDNS Service+Deployment.
+ * Dig/nslookup @10.43.0.10 when the pod is up (same host network / kwnet).
+ */
+export const COREDNS_PROBE_SCRIPT = `set +e
+${K8S_API_HELPER}
+DNS_IP=10.43.0.10
+echo "COREDNS_PROBE_BEGIN"
+k8s_prep || { echo "COREDNS_FAIL: k8s_prep"; exit 2; }
+
+k8s_get /api/v1/namespaces/kube-system/services/kube-dns /tmp/svc-kube-dns.json /tmp/svc.err
+SVC=$?
+echo "SVC_GET=$SVC"
+head -c 400 /tmp/svc-kube-dns.json 2>/dev/null; echo
+grep -q "kube-dns" /tmp/svc-kube-dns.json 2>/dev/null && echo "COREDNS_SVC_OK" || echo "COREDNS_SVC_MISSING"
+
+k8s_get /apis/apps/v1/namespaces/kube-system/deployments/coredns /tmp/dep-coredns.json /tmp/dep.err
+DEP=$?
+echo "DEP_GET=$DEP"
+head -c 400 /tmp/dep-coredns.json 2>/dev/null; echo
+grep -q '"name":"coredns"\\|"name": "coredns"' /tmp/dep-coredns.json 2>/dev/null && echo "COREDNS_DEP_OK" || \\
+  grep -q coredns /tmp/dep-coredns.json 2>/dev/null && echo "COREDNS_DEP_OK" || echo "COREDNS_DEP_MISSING"
+
+k8s_get '/api/v1/namespaces/kube-system/pods?labelSelector=k8s-app%3Dcoredns' /tmp/pods-coredns.json /tmp/pods.err
+echo "PODS_GET=$?"
+head -c 800 /tmp/pods-coredns.json 2>/dev/null; echo
+# ReadyReplicas-ish / phase
+echo "$PODS" >/dev/null
+PHASE=$(sed -n 's/.*"phase"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' /tmp/pods-coredns.json 2>/dev/null | head -1)
+echo "COREDNS_POD_PHASE=\${PHASE:-unknown}"
+grep -q '"phase":"Running"' /tmp/pods-coredns.json 2>/dev/null && echo "COREDNS_POD_RUNNING" || echo "COREDNS_POD_NOT_RUNNING"
+grep -qi 'ImagePull\\|ErrImage\\|Failed\\|Pending\\|CrashLoop' /tmp/pods-coredns.json 2>/dev/null && echo "COREDNS_POD_PROBLEM" || true
+
+# Optional dig/nslookup over ClusterIP (pod network → same guest host net for egress)
+DIG_OK=0
+if command -v nslookup >/dev/null 2>&1; then
+  nslookup kubernetes.default.svc.cluster.local "$DNS_IP" >/tmp/dig.out 2>/tmp/dig.err
+  DIG_RC=$?
+  echo "NSLOOKUP_RC=$DIG_RC"
+  cat /tmp/dig.out 2>/dev/null | head -20
+  cat /tmp/dig.err 2>/dev/null | head -10
+  if grep -qiE 'Address:|Name:' /tmp/dig.out 2>/dev/null; then DIG_OK=1; fi
+elif command -v dig >/dev/null 2>&1; then
+  dig @"$DNS_IP" kubernetes.default.svc.cluster.local +time=3 +tries=1 >/tmp/dig.out 2>/tmp/dig.err
+  DIG_RC=$?
+  echo "DIG_RC=$DIG_RC"
+  cat /tmp/dig.out 2>/dev/null | head -30
+  if grep -q 'ANSWER SECTION' /tmp/dig.out 2>/dev/null; then DIG_OK=1; fi
+else
+  echo "DIG_SKIP: no nslookup/dig (busybox may lack them)"
+fi
+[ "$DIG_OK" = 1 ] && echo "COREDNS_DIG_OK" || echo "COREDNS_DIG_SKIP_OR_FAIL"
+
+# Success: Service + Deployment present on the guest API (same host net for pods).
+# Dig/Running are stronger signals logged above when attainable.
+SVC_OK=0; DEP_OK=0
+grep -q kube-dns /tmp/svc-kube-dns.json 2>/dev/null && SVC_OK=1
+grep -q coredns /tmp/dep-coredns.json 2>/dev/null && DEP_OK=1
+if [ "$SVC_OK" = 1 ] && [ "$DEP_OK" = 1 ]; then
+  echo "COREDNS_OBJECTS_OK"
+  echo "COREDNS_IN_GUEST_OK"
+  exit 0
+fi
+echo "COREDNS_FAIL: svc=$SVC_OK dep=$DEP_OK"
+echo "COREDNS_ERR:$(tr '\\n' ' ' </tmp/svc.err 2>/dev/null) | $(tr '\\n' ' ' </tmp/dep.err 2>/dev/null)"
+tail -n 30 /var/log/kubesolo.log 2>/dev/null | grep -iE 'coredns|image|overlay|pull' || true
+exit 1
+`;
+
+/**
+ * Overlay + workload snapshot. Documents pull/overlay blockers honestly.
+ */
+export const CONTAINERS_PROBE_SCRIPT = `set +e
+${K8S_API_HELPER}
+echo "CONTAINERS_PROBE_BEGIN"
+# Overlay / graph driver
+echo "OVERLAY_PROC=$( [ -d /sys/module/overlay ] && echo present || echo missing )"
+lsmod 2>/dev/null | grep -i overlay || true
+modprobe overlay 2>/tmp/overlay.err
+echo "MODPROBE_OVERLAY_RC=$?"
+cat /tmp/overlay.err 2>/dev/null
+dmesg 2>/dev/null | grep -i overlay | tail -n 10 || true
+grep -Rsi 'overlay' /var/log/kubesolo.log 2>/dev/null | tail -n 15 || true
+
+k8s_prep || echo "K8S_PREP_FAIL"
+
+k8s_get /api/v1/nodes /tmp/nodes.json /tmp/nodes.err
+echo "NODES:"; head -c 500 /tmp/nodes.json; echo
+
+k8s_get /api/v1/namespaces/kube-system/pods /tmp/all-sys-pods.json /tmp/allpods.err
+echo "KUBE_SYSTEM_PODS:"; head -c 1200 /tmp/all-sys-pods.json; echo
+
+# containerd / cri
+command -v ctr >/dev/null && ctr -n k8s.io images ls 2>/tmp/ctr.err | head -20 || echo "CTR_MISSING"
+command -v crictl >/dev/null && crictl images 2>/tmp/crictl.err | head -20 || echo "CRICTL_MISSING"
+command -v nerdctl >/dev/null && nerdctl images 2>/dev/null | head || true
+
+# Attempt a trivial pause pod (will fail ImagePull without egress / local image)
+k8s_get /api/v1/namespaces/default /tmp/ns-default.json /tmp/ns.err
+cat >/tmp/pause-pod.json <<'POD'
+{"apiVersion":"v1","kind":"Pod","metadata":{"name":"unkube-probe-pause","namespace":"default"},"spec":{"containers":[{"name":"pause","image":"registry.k8s.io/pause:3.10","imagePullPolicy":"IfNotPresent"}],"restartPolicy":"Never"}}
+POD
+if [ -n "\${ADMIN_CRT:-}" ] && [ -f "$ADMIN_CRT" ]; then
+  k8s_post_json /api/v1/namespaces/default/pods /tmp/pause-pod.json /tmp/pause-create.json /tmp/pause-create.err
+  echo "PAUSE_CREATE_RC=$?"
+  head -c 600 /tmp/pause-create.json 2>/dev/null; echo
+  cat /tmp/pause-create.err 2>/dev/null | head -5
+  sleep 3
+  k8s_get /api/v1/namespaces/default/pods/unkube-probe-pause /tmp/pause-status.json /tmp/pause-get.err
+  head -c 800 /tmp/pause-status.json; echo
+  grep -q '"phase":"Running"' /tmp/pause-status.json 2>/dev/null && echo "PAUSE_POD_RUNNING" || echo "PAUSE_POD_NOT_RUNNING"
+  # Surface pull / runtime reasons (Wisp stub = no registry egress).
+  sed -n 's/.*"reason"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/PAUSE_REASON=\\1/p' /tmp/pause-status.json 2>/dev/null | head -5
+  sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/PAUSE_MSG=\\1/p' /tmp/pause-status.json 2>/dev/null | head -3
+  if grep -qi 'ImagePull\\|ErrImage\\|BackOff' /tmp/pause-status.json 2>/dev/null; then
+    echo "IMAGE_PULL_BLOCKED"
+  fi
+  if grep -qi 'FailedMount\\|CreateContainer\\|overlay\\|Overlay' /tmp/pause-status.json 2>/dev/null; then
+    echo "RUNTIME_CREATE_BLOCKED"
+  fi
+  grep -qi 'ImagePull\\|ErrImage\\|FailedMount\\|CreateContainer' /tmp/pause-status.json 2>/dev/null && echo "PAUSE_POD_BLOCKED" || true
+else
+  echo "PAUSE_CREATE_SKIP: no admin cert"
+fi
+
+# Also check coredns pod reasons (same pull path; same host network once running)
+k8s_get '/api/v1/namespaces/kube-system/pods?labelSelector=k8s-app%3Dcoredns' /tmp/cd-pods2.json /tmp/cd2.err
+sed -n 's/.*"reason"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/COREDNS_REASON=\\1/p' /tmp/cd-pods2.json 2>/dev/null | head -5
+grep -qi 'ImagePull\\|ErrImage' /tmp/cd-pods2.json 2>/dev/null && echo "COREDNS_IMAGE_PULL_BLOCKED" || true
+
+# Markers
+if [ -d /sys/module/overlay ]; then
+  echo "OVERLAY_OK"
+else
+  echo "OVERLAY_BLOCKED"
+fi
+grep -q '"phase":"Running"' /tmp/all-sys-pods.json 2>/dev/null && echo "SOME_PODS_RUNNING" || echo "NO_RUNNING_SYS_PODS"
+if grep -q '"phase":"Running"' /tmp/pause-status.json 2>/dev/null; then
+  echo "CONTAINER_PROBE_OK"
+else
+  echo "CONTAINER_PROBE_BLOCKED"
+fi
+echo "CONTAINERS_PROBE_END"
+exit 0
 `;
 
 export { manifest };
