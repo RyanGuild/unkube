@@ -1,19 +1,24 @@
 {
   "name": "unkernel-spike",
   "version": "1.0.0",
-  "description": "",
+  "description": "unkube unkernel spikes: node boot, CP guest (KubeSolo), browser Infra Play/Stop",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --test cp/lifecycle.test.mjs",
     "dev": "vite",
     "boot": "node boot.mjs",
     "boot:alpine": "node boot-alpine.mjs",
-    "boot:apiserver": "node boot-apiserver.mjs"
+    "boot:apiserver": "node boot-apiserver.mjs",
+    "boot:apiserver:stay": "APISERVER_STAY_UP=1 node boot-apiserver.mjs",
+    "artifacts:ensure": "node cp/ensure-artifacts.mjs"
   },
   "keywords": [],
   "author": "Ryan Guild",
   "license": "ISC",
   "type": "module",
+  "engines": {
+    "node": ">=24.20"
+  },
   "dependencies": {
     "unkernel": "^0.3.0-261211-8c60aa6"
   },

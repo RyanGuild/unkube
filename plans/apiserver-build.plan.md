@@ -1,7 +1,7 @@
 ---
 name: API server BUILD plan
-overview: Executable build plan to productionize the Alpine + KubeSolo control-plane guest under unkernel, wire Play/Stop to boot lifecycle, join real worker kubelets over Shape B fabric, close the scheduler/join gap (KubeSolo vs k3s), and pull images via registry-proxy. Plan only; do not implement from this doc alone until an implementation task is kicked off.
-status: plan-only
+overview: Executable build plan to productionize the Alpine + KubeSolo control-plane guest under unkernel, wire Play/Stop to boot lifecycle, join real worker kubelets over Shape B fabric, close the scheduler/join gap (KubeSolo vs k3s), and pull images via registry-proxy. CP-v0 implementation in progress on this branch (M0–M2 + M4 gate recorded; M3/M5 deferred).
+status: cp-v0-implementing
 depends_on:
   - docs/unkernel-apiserver.md
   - plans/kubelet-sequencing.md
@@ -17,9 +17,9 @@ locked:
 
 # API server / control plane — BUILD plan
 
-**Plan only.** Spike proof lives in [`docs/unkernel-apiserver.md`](../docs/unkernel-apiserver.md) and `packages/unkernel-spike/boot-apiserver.mjs`. Sequencing and fabric architecture live in [`plans/kubelet-sequencing.md`](./kubelet-sequencing.md), [`plans/inter-tab-lan.plan.md`](./inter-tab-lan.plan.md), and the Shape B fabric BUILD plan (`plans/fabric-shape-b-build.plan.md` in the Project plans store; land in-repo when that PR merges).
+Spike proof + CP-v0 code live in [`docs/unkernel-apiserver.md`](../docs/unkernel-apiserver.md) and `packages/unkernel-spike/` (`cp/create-cp-guest.mjs`, `/cp.html`). Sequencing and fabric architecture live in [`plans/kubelet-sequencing.md`](./kubelet-sequencing.md), [`plans/inter-tab-lan.plan.md`](./inter-tab-lan.plan.md), and the Shape B fabric BUILD plan (`plans/fabric-shape-b-build.plan.md` in the Project plans store; land in-repo when that PR merges).
 
-**Do not implement the production CP path from this doc until an explicit implementation task is started.**
+**CP-v0 task is active:** implement M0–M2 + record M4; defer M3 join and M5 pulls until fabric/k3s.
 
 ## North star
 
@@ -65,7 +65,7 @@ Pinned today: KubeSolo `v1.3.2`, asset SHA-256 in `boot-apiserver.mjs`, unkernel
 | Real kubelets in worker tabs | CP must eventually accept **remote** kubelet registration, not only KubeSolo’s co-located kubelet |
 | Shape B fabric for inter-tab L4 | kubelet↔apiserver and CoreDNS ride LAN IPs; no BroadcastChannel payloads |
 | registry-proxy for pulls | Anonymous OCI via CF Worker; guest egress (Wisp / fabric) must reach it |
-| Plan vs code | This PR is documentation only |
+| Plan vs code | Plan + CP-v0 implementation on this branch |
 
 ## Package / layout sketch (proposed)
 
@@ -405,8 +405,11 @@ From `plans/kubelet-sequencing.md`, annotated:
 | Item | State |
 | --- | --- |
 | Loopback KubeSolo spike | **On `main`** |
-| This BUILD plan | Proposed (plan-only) |
-| Browser CP boot / Play-Stop / join | **Not started** |
-| KubeSolo → k3s decision | **Open** (recommend k3s before multi-worker) |
+| This BUILD plan | **In repo**; CP-v0 implementing |
+| M0 stay-up + pin manifest | **Done** (`cp/manifest.json`, `createCpGuest`, `APISERVER_STAY_UP`) |
+| M1 browser Infra CP boot/stop | **Done** (`/cp.html`, `CP_BROWSER_BOOT_OK`) |
+| M2 Play/Stop lifecycle | **Done** for CP + interim worker stub (`CP_PLAY_STOP_OK`) |
+| M3 kubelet join | **Deferred** — needs fabric TCP and/or k3s |
+| M4 KubeSolo → k3s decision | **Chosen:** stay KubeSolo for CP-v0; **k3s before multi-worker** (`SCHEDULER_PATH_CHOSEN`) |
+| M5 registry-proxy pull | **Deferred** — needs CRI runtime |
 | Fabric-v0 | Separate plan; required for cross-tab join |
-| Implementation | **Wait** for explicit CP-v0 / follow-on tasks |

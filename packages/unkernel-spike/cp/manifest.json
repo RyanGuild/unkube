@@ -1,0 +1,46 @@
+{
+  "name": "unkube-cp-guest",
+  "controlPlane": "kubesolo",
+  "unkernel": {
+    "package": "0.3.0-261211-8c60aa6",
+    "releaseUrl": "https://github.com/pithings/unkernel/releases/download/v0.3.0-261211-8c60aa6/",
+    "distro": {
+      "name": "alpine",
+      "file": "alpine.erofs",
+      "image": "alpine-3.24.4-7709c4a26075de90",
+      "sha256": "562fe5903b78ff621cb06ba89c16a07a62eb951fbbad3a2873975a09541c28bc",
+      "size": 4046848
+    }
+  },
+  "kubesolo": {
+    "version": "v1.3.2",
+    "asset": "kubesolo-v1.3.2-linux-arm64-musl.tar.gz",
+    "url": "https://github.com/portainer/kubesolo/releases/download/v1.3.2/kubesolo-v1.3.2-linux-arm64-musl.tar.gz",
+    "sha256": "6cb413ae5631f0c2cccc6c4ea36c627a5e5050415eb5c0fb92ef500a6cc9fb0e",
+    "binaryName": "kubesolo",
+    "kubeconfigPath": "/var/lib/kubesolo/pki/admin/admin.kubeconfig"
+  },
+  "defaults": {
+    "cpus": 2,
+    "memoryMiB": 1536,
+    "apiServerPort": 6443,
+    "nodeName": "unkube-cp",
+    "dataTmpfsMiB": 512,
+    "readyTimeoutMs": 600000
+  },
+  "scheduler": {
+    "path": "kubesolo-nodesetter",
+    "multiWorker": "deferred-needs-k3s",
+    "note": "KubeSolo has no kube-scheduler (NodeSetter only) and no clustering. Stay on KubeSolo for CP-v0 single-node; migrate to k3s before multi-worker Ready."
+  },
+  "markers": [
+    "PREFLIGHT_OK",
+    "INSTALL_OK",
+    "START_ISSUED",
+    "APISERVER_VERSION_OK",
+    "CP_STAY_UP_OK",
+    "CP_BROWSER_BOOT_OK",
+    "CP_PLAY_STOP_OK",
+    "SCHEDULER_PATH_CHOSEN"
+  ]
+}

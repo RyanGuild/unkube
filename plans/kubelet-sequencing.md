@@ -48,13 +48,13 @@ From unkernel’s k8s-oriented work (e.g. pithings/unkernel SMP / k3s path, and 
 unkernel + fake TCP answer runtime + L4. Still needed:
 
 ### 1. Control-plane / API that kubelets talk to
-**Spike done (2026-12-14):** unkernel CP guest on Infra path — Alpine userspace + Portainer KubeSolo (not Talos/linuxkit OS images; those need their own kernel). Guest apiserver listens on `:6443`; kubeconfig in-guest. Still needed: expose to worker tabs (vsock / fake-TCP), bootstrap creds for real kubelets, decide whether to stay on KubeSolo or move to k3s for scheduler/join.
+**Spike done (2026-12-14); CP-v0 hardening in progress:** stay-up `createCpGuest()`, browser Infra boot/stop, Play/Stop contract. **Scheduler gate:** stay KubeSolo for single-node v0; **k3s before multi-worker**. Still needed: expose `:6443` to worker tabs (fabric), bootstrap creds, remote kubelet join.
 
 ### 2. Custom-element → cluster object model → CP apply
 Parse `<unkube-*>` → API objects. Spec exists; runtime does not.
 
 ### 3. Node window lifecycle ↔ unkernel boot
-Play/Stop → boot/teardown → Ready/NotReady; `autostart` resume.
+Play/Stop → boot/teardown → Ready/NotReady; `autostart` resume. **CP-v0:** state machine + Infra `/cp.html` Boot/Stop + interim worker stub Play/Stop done; real worker unkernel+kubelet still open.
 
 ### 4. Fake-TCP fabric implementation
 Choose/spike:
