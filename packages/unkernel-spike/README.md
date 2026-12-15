@@ -45,7 +45,7 @@ Legacy `/cp.html`, `/preview.html`, `/worker-stub.html` redirect into hash route
 Node compute is `createKernel({ worker: true })` via `create-node-guest-web.js` —
 **not** a browser tab. Interim Ready = fabric proof (not kubelet join).
 
-Optional shell-only Vite: `npm run dev:shell` on port 5178 (`index.html` / `auto.html`).
+Optional shell-only Vite: `npm run dev:shell` on port **5178** (`/shell.html`, `/auto.html`). Port 5177 is reserved for the SPA.
 
 ## Layout
 

@@ -6,7 +6,7 @@
   "scripts": {
     "test": "node --test cp/lifecycle.test.mjs",
     "dev": "npm run dev --prefix ../unkube-app",
-    "dev:shell": "vite --port 5178",
+    "dev:shell": "vite --host 127.0.0.1 --port 5178 --strictPort",
     "boot": "node boot.mjs",
     "boot:alpine": "node boot-alpine.mjs",
     "boot:apiserver": "node boot-apiserver.mjs",

@@ -5,9 +5,9 @@
   "description": "unkube SolidJS SPA — one document, Dedicated Worker nodes, soft-nav ClusterSession",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --host 127.0.0.1 --port 5177 --strictPort",
     "build": "vite build",
-    "preview": "vite preview",
+    "preview": "vite preview --host 127.0.0.1 --port 5177 --strictPort",
     "test": "node --test src/session/cluster-session.test.mjs ../unkernel-spike/cp/lifecycle.test.mjs"
   },
   "engines": {

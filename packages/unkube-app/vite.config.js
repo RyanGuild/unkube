@@ -176,7 +176,11 @@ export default defineConfig({
     },
   },
   server: {
+    // Bind IPv4 explicitly — a leftover spike Vite on 127.0.0.1:5177 would
+    // otherwise win over SPA on [::1]:5177 when the user opens 127.0.0.1.
+    host: "127.0.0.1",
     port: 5177,
+    strictPort: true,
     fs: {
       allow: [root, spikeRoot, fabricHubDir, path.resolve(root, "../fabric-rings")],
     },

@@ -14,7 +14,8 @@ npm install
 npm run dev
 ```
 
-Open **http://127.0.0.1:5177/** (COOP/COEP). Routes are hash-based:
+Open **http://127.0.0.1:5177/** (hard-refresh if you previously had the spike
+Vite on this port). COOP/COEP. Routes are hash-based:
 
 | Path | Panel |
 | --- | --- |
