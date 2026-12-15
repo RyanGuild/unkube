@@ -47,7 +47,34 @@ Same URL shape everywhere: **same-origin `/v2/…`**.
 | Local | Vite `http://127.0.0.1:5177` | Vite proxies `/v2` → `wrangler dev` `:8787` |
 | Cloudflare | Pages (or static assets) | Worker route `/v2/*` on the **same host** |
 
-Browser code must use relative `/v2` (see `packages/unkernel-spike/cp/registry-url.js`), never hard-code `:8787`. Guest containerd still needs preload or real Wisp egress to reach the proxy; preload tars are the durable offline path (`npm run images:ensure`).
+Browser code must use relative `/v2` (see `packages/unkernel-spike/cp/registry-url.js`), never hard-code `:8787`.
+
+### Guest pulls (containerd / kubelet)
+
+Wisp egress stays stubbed. Guest pulls use unkernel **fetchRoutes** on the wisp backend:
+
+1. Host maps synthetic DNS `unkube-registry` → page origin (`http://127.0.0.1:5177` locally).
+2. Guest `hosts.toml` (under `/etc/containerd/certs.d/<registry>/`) points each allowlisted registry at `http://unkube-registry/v2/<registry>` with `override_path = true`.
+3. Plain HTTP from guest is answered by the browser worker’s `fetch()` of same-origin `/v2/…` (Vite → wrangler / CF Worker).
+
+Markers: `REGISTRY_BRIDGE_PING_OK`, `REGISTRY_MIRROR_OK`, `REGISTRY_PULL_OK`, optionally `LIVE_PULL_POD_RUNNING`.
+
+**KubeSolo Streaming gap:** guest `ctr images pull` fails with `unknown service containerd.services.streaming.v1.Streaming`. Live path is: browser/host fetches via isomorphic `/v2` → OCI tar on `/mnt/host/images/live-*.tar` → guest `ctr images import --local` (same as preload). Guest HTTP to `unkube-registry` (`198.51.100.1` via fetchRoutes) still proves the thin proxy bridge.
+
+**Wisp stub noise (expected):** console lines like `wss://127.0.0.1:9/ failed` and `wisp server unavailable` are normal — egress is stubbed on purpose. They do **not** block `REGISTRY_PULL_OK` (host `/v2` path).
+
+Preload tars (`npm run images:ensure` → `ctr images import --local`) remain the durable offline / IfNotPresent fallback.
+
+#### Deploy “any” public image
+
+| Step | Detail |
+| --- | --- |
+| Allowlist | Image registry must be in the Worker allowlist (`docker.io`, `ghcr.io`, `quay.io`, `registry.k8s.io`, …). Private registries / client `Authorization` are **not** forwarded (v1 anonymous only). |
+| Mirror | Boot writes `hosts.toml` for those aliases automatically (`cp/registry-bridge.js`). |
+| Pull | `ctr -n k8s.io images pull --hosts-dir /etc/containerd/certs.d --platform linux/arm64 <ref>` or a Pod with `imagePullPolicy: Always`. |
+| Digest | Prefer `@sha256:…` so blob GETs hit the Worker’s SHA-256 verify path. |
+| Arch | Guest is **linux/arm64**; multi-arch indexes work when the index lists arm64. amd64-only images fail. |
+| Streaming | KubeSolo containerd has no Streaming RPC — use host `/v2` fetch + `ctr import --local`, not `ctr pull`. |
 
 ## Local development
 

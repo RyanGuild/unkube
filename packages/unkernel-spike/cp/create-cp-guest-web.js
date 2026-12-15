@@ -26,10 +26,14 @@ import {
   IMAGE_IMPORT_SCRIPT,
   HELLO_APPLY_SCRIPT,
   helloPreviewFetchScript,
+  registryMirrorScript,
+  registryPullScript,
   manifest,
 } from "./guest-scripts.mjs";
 import { createLifecycle } from "./lifecycle.mjs";
 import { attachFabricNet } from "./attach-fabric-net.js";
+import { LIVE_PULL_IMAGE } from "./registry-bridge.js";
+import { liveProxyPullToOciTar } from "./live-proxy-pull.js";
 import preloadImages from "./preload-images.json" with { type: "json" };
 
 const PRELOAD_IMAGES = preloadImages.images;
@@ -164,6 +168,26 @@ export async function createCpGuestWeb(opts = {}) {
     }
   }
   if (preloadMounted > 0) markers.push("IMAGE_TARS_MOUNTED");
+
+  // Live pull a non-preloaded image via isomorphic /v2 (KubeSolo ctr lacks
+  // Streaming RPC, so guest `ctr pull` cannot work — host fetch + import --local).
+  let livePull = null;
+  if (opts.liveRegistryPull !== false) {
+    try {
+      livePull = await liveProxyPullToOciTar({
+        log: (m) => log(m),
+        proxyBase: opts.registryProxyBase,
+      });
+      hostFs.writeFile(`/images/${livePull.file}`, livePull.tar, { mode: 0o644 });
+      markers.push("REGISTRY_LIVE_TAR_MOUNTED");
+      log(
+        `mounted /mnt/host/images/${livePull.file} (${livePull.tar.byteLength} B) via /v2 live pull`,
+      );
+    } catch (e) {
+      log(`WARN: live registry pull failed: ${e?.message || e}`);
+      markers.push("REGISTRY_LIVE_TAR_FAIL");
+    }
+  }
 
   // Same-origin default: COEP blocks cross-origin GitHub release fetches.
   const distroUrl = opts.distroUrl || `/artifacts/${manifest.unkernel.distro.file}`;
@@ -305,6 +329,39 @@ echo NETCHECK_DONE
     else if (/IMAGE_IMPORT_FAIL|IMAGE_IMPORT_BLOCKED/.test(iout)) {
       markers.push("IMAGE_IMPORT_FAIL");
     }
+  }
+
+  // Live registry-proxy path: bridge ping + hosts.toml + import live tar + Pod.
+  {
+    const mir = await guest(vm, registryMirrorScript(), { timeout: 60_000 });
+    const mout = String(mir.stdout || "");
+    for (const line of mout.split("\n").filter((l) =>
+      /REGISTRY_|BRIDGE_|CERTS_|WROTE|CONFIG_PATH|FOUND_CFG|CONFIG_PATH_VALUE/.test(l),
+    )) {
+      log(line);
+    }
+    if (/REGISTRY_BRIDGE_PING_OK/.test(mout)) markers.push("REGISTRY_BRIDGE_PING_OK");
+    if (/REGISTRY_MIRROR_END/.test(mout)) markers.push("REGISTRY_MIRROR_OK");
+
+    const pull = await guest(
+      vm,
+      registryPullScript({
+        image: LIVE_PULL_IMAGE,
+        liveTarFile: livePull?.file || "live-busybox.tar",
+      }),
+      { timeout: 300_000 },
+    );
+    const pout = String(pull.stdout || "");
+    for (const line of pout.split("\n").filter((l) =>
+      /REGISTRY_|CTR_PULL|LIVE_PULL|LIVE_POD|LIVE_PHASE|LIVE_REASON|BRIDGE_|IMPORT_LIVE|STREAMING/.test(
+        l,
+      ),
+    )) {
+      log(line);
+    }
+    if (/REGISTRY_PULL_OK/.test(pout)) markers.push("REGISTRY_PULL_OK");
+    else if (/REGISTRY_PULL_FAIL/.test(pout)) markers.push("REGISTRY_PULL_FAIL");
+    if (/LIVE_PULL_POD_RUNNING/.test(pout)) markers.push("LIVE_PULL_POD_RUNNING");
   }
 
   // M-a: CoreDNS objects (+ optional dig). KubeSolo deploys after kubelet; poll.
