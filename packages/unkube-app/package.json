@@ -8,7 +8,7 @@
     "dev": "vite --host 127.0.0.1 --port 5177 --strictPort",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 5177 --strictPort",
-    "test": "node --test src/session/cluster-session.test.mjs ../unkernel-spike/cp/lifecycle.test.mjs"
+    "test": "node --test src/session/cluster-session.test.mjs ../unkernel-spike/cp/lifecycle.test.mjs && node scripts/preview-color-scheme-check.mjs"
   },
   "engines": {
     "node": ">=24.20"

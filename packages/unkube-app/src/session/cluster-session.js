@@ -49,6 +49,9 @@ export function createClusterSession(opts = {}) {
   /** @type {Map<string, string[]>} */
   const nodeLogs = new Map();
   for (const n of DEFAULT_NODES) nodeLogs.set(n, []);
+  /** @type {Map<string, string[]>} key = `${ns}/${name}` */
+  const podLogs = new Map();
+  podLogs.set("default/hello", []);
 
   /** @type {number} */ let navGeneration = 0;
   /** @type {any} */ let cp = null;
@@ -56,11 +59,19 @@ export function createClusterSession(opts = {}) {
   const nodes = new Map();
   /** @type {{ ok: boolean, problems?: string[] } | null} */ let support = null;
 
+  /** @type {{ id: string, name: string, flavor: "kubesolo" | "k3s", createdAt: number }[]} */
+  let clusters = [];
+  /** @type {string | null} */ let activeClusterId = null;
+
   const life = createLifecycle({
     onChange() {
       notify();
     },
   });
+
+  function activeCluster() {
+    return clusters.find((c) => c.id === activeClusterId) || null;
+  }
 
   function snapshot() {
     return {
@@ -85,9 +96,15 @@ export function createClusterSession(opts = {}) {
       nodeLogs: Object.fromEntries(
         [...nodeLogs.entries()].map(([k, v]) => [k, v.slice()]),
       ),
+      podLogs: Object.fromEntries(
+        [...podLogs.entries()].map(([k, v]) => [k, v.slice()]),
+      ),
       support,
       navGeneration,
       sessionId: sessionId,
+      clusters: clusters.map((c) => ({ ...c })),
+      activeClusterId,
+      activeCluster: activeCluster() ? { ...activeCluster() } : null,
     };
   }
 
@@ -140,6 +157,35 @@ export function createClusterSession(opts = {}) {
     },
     snapshot,
 
+    /**
+     * Register a named cluster (KubeSolo or k3s). Does not boot kernels —
+     * Boot CP / Play still required. Soft-nav never clears this registry.
+     */
+    createCluster({ name, flavor = "kubesolo" } = {}) {
+      const trimmed = String(name || "").trim() || "local";
+      const fl = flavor === "k3s" ? "k3s" : "kubesolo";
+      const id = `cluster-${crypto.randomUUID().slice(0, 8)}`;
+      const entry = {
+        id,
+        name: trimmed,
+        flavor: fl,
+        createdAt: Date.now(),
+      };
+      clusters = [...clusters, entry];
+      activeClusterId = id;
+      notify();
+      return entry;
+    },
+
+    selectCluster(id) {
+      if (!clusters.some((c) => c.id === id)) {
+        throw new Error(`unknown cluster ${id}`);
+      }
+      activeClusterId = id;
+      notify();
+      return activeCluster();
+    },
+
     async initSupport() {
       const checkSupport = await loadCheckSupport();
       support = await checkSupport();
@@ -151,8 +197,23 @@ export function createClusterSession(opts = {}) {
       if (cp || life.cp === CpState.Booting || life.cp === CpState.Ready) {
         return cp;
       }
+      const cluster = activeCluster();
+      if (!cluster) {
+        throw new Error("Create a cluster first (top bar → New cluster)");
+      }
+      if (cluster.flavor === "k3s") {
+        appendCp(
+          "ERR k3s gated — create a KubeSolo cluster until apiserver-build M4",
+        );
+        notify();
+        throw new Error(
+          "k3s not available yet — create a KubeSolo cluster to boot",
+        );
+      }
       cpLog.length = 0;
-      appendCp("Booting CP guest (Alpine + KubeSolo)…");
+      appendCp(
+        `Booting CP guest (Alpine + KubeSolo) for cluster “${cluster.name}”…`,
+      );
       try {
         const createCpGuestWeb = await loadCpGuest();
         cp = await createCpGuestWeb({
@@ -272,6 +333,39 @@ export function createClusterSession(opts = {}) {
         );
       }
       return cp.previewFetch(url);
+    },
+
+    /**
+     * Fetch real pod logs via CP guest (apiserver /log, not CP dmesg).
+     * @param {{ namespace?: string, name?: string, container?: string }} [opts]
+     */
+    async fetchPodLogs(opts = {}) {
+      const namespace = opts.namespace || "default";
+      const name = opts.name || "hello";
+      const key = `${namespace}/${name}`;
+      if (!cp?.podLogsFetch) {
+        const state = life.cp;
+        const msg =
+          state === CpState.Booting
+            ? "CP still Booting — wait for PREVIEW_GATEWAY_ARMED"
+            : "CP not Ready — Boot CP first";
+        podLogs.set(key, [msg]);
+        notify();
+        throw new Error(msg);
+      }
+      const result = await cp.podLogsFetch({
+        namespace,
+        name,
+        container: opts.container || "web",
+        tailLines: opts.tailLines || 200,
+      });
+      const text = String(result.body || "").replace(/\r\n/g, "\n");
+      const lines = text.length ? text.split("\n") : [];
+      if (result.statusLine) lines.unshift(result.statusLine);
+      if (!lines.length) lines.push("(empty pod log body)");
+      podLogs.set(key, lines);
+      notify();
+      return result;
     },
 
     getCpHandle() {

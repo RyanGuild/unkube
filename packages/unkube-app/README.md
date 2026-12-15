@@ -1,7 +1,8 @@
 # unkube-app
 
 SolidJS SPA shell for unkube: one document, Dedicated Worker nodes, soft-nav
-`ClusterSession` that outlives route panels.
+`ClusterSession` that outlives route panels. Layout follows a Kindstep-style
+side menu + bottom logs tray — unkube branding (graphite / teal), not a clone.
 
 ## Run
 
@@ -15,19 +16,37 @@ npm run dev
 ```
 
 Open **http://127.0.0.1:5177/** (hard-refresh if you previously had the spike
-Vite on this port). COOP/COEP. Routes are hash-based:
+Vite on this port). COOP/COEP. Flow: **New cluster** (KubeSolo / k3s) from the
+top bar → left menu lists that cluster’s resources. Logs live in the bottom
+drawer only — use **Open logs** on a node (no above-the-fold console duplicate).
 
 | Path | Panel |
 | --- | --- |
-| `/#/` | Cluster overview + Play/Stop |
-| `/#/cp` | CP console |
-| `/#/nodes/worker-1` | Node console |
+| `/#/clusters/new` | Create cluster (KubeSolo or k3s) |
+| `/#/` | Active cluster overview + Play/Stop |
+| `/#/nodes` | Nodes listing (CP + workers) |
+| `/#/nodes/worker-1` | Node controls (logs via drawer) |
+| `/#/pods` | Pods (hello) |
+| `/#/services` | Services / NodePorts + preview links |
+| `/#/ingresses` | Ingresses + preview links |
+| `/#/cp` | CP controls |
 | `/#/preview` | In-process preview gateway |
 
 Legacy spike URLs (`/cp.html`, `/preview.html`, `/worker-stub.html`) 302 into
 these hash routes.
 
 Optional registry pulls: run `wrangler` for `/v2` on `:8787` (Vite proxies).
+
+## Preview iframe
+
+Dark SPA `color-scheme` used to make nginx's default page nearly invisible
+(white-on-white body; only links showed). Preview HTML is rewritten with
+`color-scheme: only light` and explicit ink/paper colors before the blob URL
+loads.
+
+```bash
+node scripts/preview-color-scheme-check.mjs
+```
 
 ## Invariants
 
