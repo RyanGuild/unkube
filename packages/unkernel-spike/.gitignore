@@ -4,6 +4,8 @@ artifacts/kubesolo-*.tar.gz
 artifacts/alpine.erofs
 artifacts/curl
 artifacts/curl-*.tar.xz
+artifacts/ctr
+artifacts/containerd-static-*.tar.gz
 artifacts/*.partial
 artifacts/k3s-arm64
 artifacts/images/*.tar

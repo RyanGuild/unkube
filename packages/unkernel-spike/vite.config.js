@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
+import { ISOLATION_HEADERS } from "./isolation-headers.js";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const artifactsDir = path.join(root, "artifacts");
@@ -158,11 +159,8 @@ export default defineConfig({
       // SharedWorker + fabric-hub live next to this package
       allow: [root, fabricHubDir, path.resolve(root, "../fabric-rings")],
     },
-    headers: {
-      // Needed for SharedArrayBuffer / multi-cpu + fabric SAB path
-      "Cross-Origin-Opener-Policy": "same-origin",
-      "Cross-Origin-Embedder-Policy": "require-corp",
-    },
+    // See isolation-headers.js — keep preview in sync (prod-shaped).
+    headers: ISOLATION_HEADERS,
     // Isomorphic with Cloudflare: browser always talks same-origin /v2;
     // locally proxy to wrangler, in prod Pages+Worker serve /v2 on the same host.
     proxy: {
@@ -171,5 +169,8 @@ export default defineConfig({
         changeOrigin: true,
       },
     },
+  },
+  preview: {
+    headers: ISOLATION_HEADERS,
   },
 });

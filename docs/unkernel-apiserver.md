@@ -84,6 +84,8 @@ Markers: `FABRIC_CP_ATTACHED`, `HOST_NET_OK` (dmesg shows `eth0: kwnet host netw
 
 **CoreDNS / containers (same host net):** After Ready, browser CP imports preloaded image tars (`npm run images:ensure` → `/artifacts/images/*.tar` → `ctr images import`) then polls for `kube-dns` / CoreDNS. Overlay module is present (`OVERLAY_OK`). Registry API is isomorphic same-origin `/v2` (Vite→wrangler locally; CF Pages+Worker in prod). Live guest pulls still need real Wisp; preload is the durable IfNotPresent path (`IMAGE_PRELOAD_OK` → `COREDNS_POD_RUNNING` / `CONTAINER_PROBE_OK`).
 
+**Hello + preview (UNK-18):** After image preload, Boot applies `hello` Deployment (`nginx:1.27-alpine`) + NodePort Service `:30080` + stub Ingress (`unkube-stub`, no controller). `/preview.html` joins Shape B fabric and loads the site via a CP BroadcastChannel gateway (in-guest curl) until direct `lanIp:30080` works (`FABRIC_GUEST_TCP_OK`).
+
 **Also remaining:** full guest↔guest TCP (`FABRIC_GUEST_TCP_OK`). Stub `nft` for masquerade (no real netfilter).
 
 ## Out of scope / deferred

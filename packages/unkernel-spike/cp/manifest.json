@@ -28,6 +28,15 @@
     "binaryName": "curl",
     "note": "Static aarch64 musl curl for authenticated apiserver probes (Alpine erofs has no openssl/curl)"
   },
+  "ctr": {
+    "version": "2.3.7",
+    "asset": "containerd-static-2.3.7-linux-arm64.tar.gz",
+    "url": "https://github.com/containerd/containerd/releases/download/v2.3.7/containerd-static-2.3.7-linux-arm64.tar.gz",
+    "sha256": "cc2095381b33bbd4d16bd2ce606802e0c887b0c809a9f99c30ad6a439268f3b3",
+    "binaryName": "ctr",
+    "binarySha256": "e7c8bf0a466f125e3807dcdef5684a4aa98d4315b6356cf1736bb9699e13d755",
+    "note": "Static aarch64 ctr matching KubeSolo containerd v2.3.7 for image preload import"
+  },
   "defaults": {
     "cpus": 2,
     "memoryMiB": 1536,
@@ -54,6 +63,9 @@
     "OVERLAY_OK",
     "IMAGE_PRELOAD_OK",
     "CONTAINER_PROBE_OK",
+    "HELLO_NODEPORT_OK",
+    "HELLO_WORLD_OK",
+    "HELLO_ING_STUB_OK",
     "SCHEDULER_PATH_CHOSEN"
   ]
 }

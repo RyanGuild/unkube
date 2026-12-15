@@ -24,6 +24,8 @@ import {
   COREDNS_PROBE_SCRIPT,
   CONTAINERS_PROBE_SCRIPT,
   IMAGE_IMPORT_SCRIPT,
+  HELLO_APPLY_SCRIPT,
+  helloPreviewFetchScript,
   manifest,
 } from "./guest-scripts.mjs";
 import { createLifecycle } from "./lifecycle.mjs";
@@ -122,6 +124,23 @@ export async function createCpGuestWeb(opts = {}) {
     }
   } catch (e) {
     log(`WARN: could not load curl artifact: ${e?.message || e}`);
+  }
+
+  // Static ctr for importing preloaded image tars (KubeSolo guest has no ctr on PATH).
+  try {
+    const ctrRes = await fetch(opts.ctrUrl || "/artifacts/ctr");
+    if (ctrRes.ok) {
+      hostFs.writeFile("/ctr", new Uint8Array(await ctrRes.arrayBuffer()), {
+        mode: 0o755,
+      });
+      log("mounted /mnt/host/ctr (static containerd CLI)");
+    } else {
+      log(
+        `WARN: /artifacts/ctr missing (HTTP ${ctrRes.status}) — run npm run artifacts:ensure`,
+      );
+    }
+  } catch (e) {
+    log(`WARN: could not load ctr artifact: ${e?.message || e}`);
   }
 
   // Preloaded OCI/docker tars → guest containerd (IfNotPresent; Wisp stub ok).
@@ -278,7 +297,7 @@ echo NETCHECK_DONE
     const imp = await guest(vm, IMAGE_IMPORT_SCRIPT, { timeout: 180_000 });
     const iout = String(imp.stdout || "");
     for (const line of iout.split("\n").filter((l) =>
-      /IMAGE_|CTR_|IMPORT|IMPORTING/.test(l),
+      /IMAGE_|CTR_|IMPORT|IMPORTING|COPY_|unpack|failed|error/i.test(l),
     )) {
       log(line);
     }
@@ -361,6 +380,40 @@ echo NETCHECK_DONE
     }
   }
 
+  // Hello-world Deployment + NodePort (:30080) + stub Ingress object.
+  let hello = {
+    nodePort: 30080,
+    svcOk: false,
+    podRunning: false,
+    httpOk: false,
+    ingressStubOk: false,
+  };
+  {
+    const hw = await guest(vm, HELLO_APPLY_SCRIPT, { timeout: 180_000 });
+    const hout = String(hw.stdout || "");
+    for (const line of hout.split("\n").filter((l) => /HELLO_|K8S_POST_HTTP/.test(l))) {
+      log(line);
+    }
+    if (/HELLO_SVC_OK/.test(hout) || /HELLO_NODEPORT_OK/.test(hout)) {
+      markers.push("HELLO_NODEPORT_OK");
+      hello.svcOk = true;
+    }
+    if (/HELLO_POD_RUNNING/.test(hout)) {
+      markers.push("HELLO_POD_RUNNING");
+      hello.podRunning = true;
+    }
+    if (/HELLO_HTTP_OK/.test(hout) || /HELLO_WORLD_OK/.test(hout)) {
+      markers.push("HELLO_WORLD_OK");
+      hello.httpOk = true;
+    }
+    if (/HELLO_ING_STUB_OK/.test(hout)) {
+      markers.push("HELLO_ING_STUB_OK");
+      hello.ingressStubOk = true;
+    }
+    const np = hout.match(/HELLO_NODEPORT=(\d+)/);
+    if (np) hello.nodePort = Number(np[1]);
+  }
+
   let stopped = false;
   async function stop(reason = "stop") {
     if (stopped) return;
@@ -369,6 +422,25 @@ echo NETCHECK_DONE
     await safePoweroff(vm);
     fabric?.close();
     life.cpAbsent(reason);
+  }
+
+  /**
+   * In-guest HTTP GET (preview gateway). Direct browser→NodePort needs
+   * FABRIC_GUEST_TCP_OK; until then preview.html uses this via BroadcastChannel.
+   * @param {string} [url]
+   */
+  async function previewFetch(url = `http://127.0.0.1:${hello.nodePort}/`) {
+    const r = await guest(vm, helloPreviewFetchScript(url), { timeout: 30_000 });
+    const out = String(r.stdout || "");
+    const bodyMatch = out.match(
+      /PREVIEW_BODY_BEGIN\n([\s\S]*?)\nPREVIEW_BODY_END/,
+    );
+    return {
+      ok: /PREVIEW_FETCH_OK/.test(out) || r.exitCode === 0,
+      statusLine: out.split("\n").find((l) => /PREVIEW_FETCH_RC=/.test(l)) || "",
+      body: bodyMatch ? bodyMatch[1] : "",
+      raw: out,
+    };
   }
 
   return {
@@ -382,8 +454,10 @@ echo NETCHECK_DONE
     lanIp: fabric?.lanIp ?? null,
     fabricPath: fabric?.path ?? null,
     corednsOk,
+    hello,
     elapsedMs: Math.round(performance.now() - t0),
     stop,
+    previewFetch,
     async probe() {
       const r = await guest(vm, PROBE_SCRIPT, { timeout: 60_000 });
       return r.exitCode === 0;
