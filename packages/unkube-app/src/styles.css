@@ -256,6 +256,16 @@ button.danger {
   overflow: auto;
 }
 
+/* Guest HTML document — no padding/color on the iframe chrome (that ate nginx CSS). */
+.preview-iframe {
+  display: block;
+  width: 100%;
+  height: 360px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #fff;
+}
+
 .note {
   font-size: 0.85rem;
   color: var(--muted);

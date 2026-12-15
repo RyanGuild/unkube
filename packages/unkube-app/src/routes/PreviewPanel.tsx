@@ -1,28 +1,57 @@
-import { createSignal, Show } from "solid-js";
+import { createEffect, createSignal, onCleanup, Show } from "solid-js";
 import { useClusterSession } from "../session/ClusterSessionContext";
+
+/** Ensure a full HTML document so <style> in <head> applies inside the frame. */
+function asFullDocument(html: string): string {
+  const trimmed = html.trim();
+  if (!trimmed) return trimmed;
+  if (/<!DOCTYPE/i.test(trimmed) || /<html[\s>]/i.test(trimmed)) {
+    return trimmed;
+  }
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${trimmed}</body></html>`;
+}
 
 export default function PreviewPanel() {
   const { session, snap } = useClusterSession();
-  const [body, setBody] = createSignal("");
+  const [html, setHtml] = createSignal("");
+  const [frameUrl, setFrameUrl] = createSignal("");
   const [status, setStatus] = createSignal("");
   const [busy, setBusy] = createSignal(false);
 
   const defaultUrl = () =>
     snap().hello?.previewUrl || "http://127.0.0.1:80/";
 
+  // Blob URL avoids Solid/srcdoc attribute escaping truncating <style> / markup.
+  // Match legacy preview.html: sandbox allow-same-origin (not empty sandbox).
+  createEffect(() => {
+    const doc = html();
+    if (!doc) {
+      setFrameUrl("");
+      return;
+    }
+    const url = URL.createObjectURL(
+      new Blob([asFullDocument(doc)], { type: "text/html;charset=utf-8" }),
+    );
+    setFrameUrl(url);
+    onCleanup(() => {
+      URL.revokeObjectURL(url);
+    });
+  });
+
   async function load() {
     setBusy(true);
     setStatus("fetching via CP guest gateway…");
     try {
       const result = await session.previewFetch(defaultUrl());
-      setBody(result.body || result.raw || "");
+      const next = result.body || result.raw || "";
+      setHtml(next);
       setStatus(
         result.ok
           ? `HELLO_PREVIEW_OK via in-process gateway · ${result.statusLine || ""}`
           : `fetch failed · ${result.statusLine || ""}`,
       );
     } catch (e: any) {
-      setBody("");
+      setHtml("");
       setStatus(String(e?.message || e));
     } finally {
       setBusy(false);
@@ -49,15 +78,18 @@ export default function PreviewPanel() {
 
       <p class="note">{status() || `URL ${defaultUrl()}`}</p>
       <Show
-        when={body()}
-        fallback={<div class="preview-frame"><em>No body yet</em></div>}
+        when={frameUrl()}
+        fallback={
+          <div class="preview-frame">
+            <em>No body yet</em>
+          </div>
+        }
       >
         <iframe
-          class="preview-frame"
+          class="preview-iframe"
           title="hello preview"
-          sandbox=""
-          srcdoc={body()}
-          style={{ width: "100%", height: "320px", border: "1px solid var(--line)" }}
+          sandbox="allow-same-origin"
+          src={frameUrl()}
         />
       </Show>
     </>
