@@ -333,12 +333,14 @@ echo NETCHECK_DONE
   async function previewFetch(url = hello.previewUrl || `http://127.0.0.1:80/`) {
     const r = await guest(vm, helloPreviewFetchScript(url), { timeout: 30_000 });
     const out = String(r.stdout || "");
+    // Guest/curl stdout may use CRLF — require optional \r so body is not empty
+    // while PREVIEW_FETCH_OK still matches (iframe would then fall back to scraps).
     const bodyMatch = out.match(
-      /PREVIEW_BODY_BEGIN\n([\s\S]*?)\nPREVIEW_BODY_END/,
+      /PREVIEW_BODY_BEGIN\r?\n([\s\S]*?)\r?\nPREVIEW_BODY_END/,
     );
     return {
       ok: /PREVIEW_FETCH_OK/.test(out) || r.exitCode === 0,
-      statusLine: out.split("\n").find((l) => /PREVIEW_FETCH_RC=/.test(l)) || "",
+      statusLine: out.split(/\r?\n/).find((l) => /PREVIEW_FETCH_RC=/.test(l)) || "",
       body: bodyMatch ? bodyMatch[1] : "",
       raw: out,
     };
