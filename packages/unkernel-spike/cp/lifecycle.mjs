@@ -1,12 +1,13 @@
 /**
- * Play / Stop ↔ boot lifecycle state machine (plan M2).
+ * Play / Stop ↔ boot lifecycle state machine (plan M2 + worker-nodes SPA).
  *
  * CP:  Absent → Booting → Ready → Stopping → Absent
- * Node: Absent → TabOpen → Booting → Joining → Ready → Stopping → Absent
+ * Node: Absent → Booting → Joining → Ready → Stopping → Absent
  *
- * Cross-tab fabric join (Joining→Ready for workers) is blocked until
- * FABRIC_GUEST_TCP_OK or a k3s multi-node CP (M3/M4). Worker states still
- * advance for UX contract testing.
+ * Nodes are Dedicated Workers via createKernel({ worker: true }), not tabs.
+ * TabOpen is retired. Cross-tab fabric join (Joining→Ready for kubelet) is
+ * blocked until FABRIC_GUEST_TCP_OK or a k3s multi-node CP (M3/M4). Interim
+ * Ready is shell/fabric-only UX until then.
  */
 
 export const CpState = Object.freeze({
@@ -18,7 +19,6 @@ export const CpState = Object.freeze({
 
 export const NodeState = Object.freeze({
   Absent: "Absent",
-  TabOpen: "TabOpen",
   Booting: "Booting",
   Joining: "Joining",
   Ready: "Ready",
@@ -33,10 +33,18 @@ const CP_TRANSITIONS = {
 };
 
 const NODE_TRANSITIONS = {
-  [NodeState.Absent]: new Set([NodeState.TabOpen, NodeState.Booting]),
-  [NodeState.TabOpen]: new Set([NodeState.Booting, NodeState.Stopping, NodeState.Absent]),
-  [NodeState.Booting]: new Set([NodeState.Joining, NodeState.Ready, NodeState.Stopping, NodeState.Absent]),
-  [NodeState.Joining]: new Set([NodeState.Ready, NodeState.Stopping, NodeState.Absent]),
+  [NodeState.Absent]: new Set([NodeState.Booting]),
+  [NodeState.Booting]: new Set([
+    NodeState.Joining,
+    NodeState.Ready,
+    NodeState.Stopping,
+    NodeState.Absent,
+  ]),
+  [NodeState.Joining]: new Set([
+    NodeState.Ready,
+    NodeState.Stopping,
+    NodeState.Absent,
+  ]),
   [NodeState.Ready]: new Set([NodeState.Stopping]),
   [NodeState.Stopping]: new Set([NodeState.Absent]),
 };
@@ -134,7 +142,8 @@ export function createLifecycle({ onChange } = {}) {
     },
 
     /**
-     * Worker Play: open tab / begin boot. Requires CP Ready (or queue=true).
+     * Worker Play: spawn Dedicated Worker kernel (Booting). Requires CP Ready
+     * (or queue=true).
      * @param {string} name
      * @param {{ requireCp?: boolean, queue?: boolean }} [opts]
      */
@@ -146,17 +155,16 @@ export function createLifecycle({ onChange } = {}) {
       }
       const cur = nodes.get(name) || NodeState.Absent;
       if (
-        cur === NodeState.TabOpen ||
         cur === NodeState.Booting ||
         cur === NodeState.Joining ||
         cur === NodeState.Ready
       ) {
         return cur;
       }
-      assertTransition(NODE_TRANSITIONS, cur, NodeState.TabOpen, "node");
-      nodes.set(name, NodeState.TabOpen);
-      emit({ type: "node", name, state: NodeState.TabOpen, at: Date.now() });
-      return NodeState.TabOpen;
+      assertTransition(NODE_TRANSITIONS, cur, NodeState.Booting, "node");
+      nodes.set(name, NodeState.Booting);
+      emit({ type: "node", name, state: NodeState.Booting, at: Date.now() });
+      return NodeState.Booting;
     },
 
     nodeBooting(name) {

@@ -19,15 +19,16 @@ describe("CP lifecycle", () => {
     assert.throws(() => life.nodePlay("w1"), /CP not Ready/);
     life.cpBoot();
     life.cpReady();
-    assert.equal(life.nodePlay("w1"), NodeState.TabOpen);
+    assert.equal(life.nodePlay("w1"), NodeState.Booting);
   });
 
-  it("worker Play/Stop contract", () => {
+  it("worker Play/Stop contract (no TabOpen)", () => {
     const life = createLifecycle();
     life.cpBoot();
     life.cpReady();
-    life.nodePlay("worker-1");
-    life.nodeBooting("worker-1");
+    assert.equal(life.nodePlay("worker-1"), NodeState.Booting);
+    assert.equal(life.nodes["worker-1"], NodeState.Booting);
+    assert.ok(!("TabOpen" in NodeState));
     life.nodeReady("worker-1", { interim: true });
     assert.equal(life.nodes["worker-1"], NodeState.Ready);
     life.nodeStop("worker-1");
@@ -40,7 +41,6 @@ describe("CP lifecycle", () => {
     life.cpBoot();
     life.cpReady();
     life.nodePlay("a");
-    life.nodeBooting("a");
     life.nodeReady("a", { interim: true });
     const snap = life.stopCluster();
     assert.equal(snap.cp, CpState.Absent);

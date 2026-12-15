@@ -67,14 +67,15 @@ Marker: `SCHEDULER_PATH_CHOSEN=kubesolo-v0; multi-worker→k3s`.
 
 ```
 CP:  Absent → Booting → Ready → Stopping → Absent
-Node: Absent → TabOpen → Booting → Joining → Ready → Stopping → Absent
+Node: Absent → Booting → Joining → Ready → Stopping → Absent
+(Dedicated Worker via createKernel({ worker: true }); TabOpen retired — see packages/unkube-app)
 ```
 
-Implemented in `packages/unkernel-spike/cp/lifecycle.mjs` and wired on `/cp.html`. Worker Play opens an interim stub tab (shell UX Ready) — **not** kubelet registration.
+Implemented in `packages/unkernel-spike/cp/lifecycle.mjs` and wired in the SolidJS SPA (`packages/unkube-app` ClusterSession). Worker Play spawns a Dedicated Worker via `create-node-guest-web.js` (interim Ready / fabric proof) — **not** kubelet registration.
 
 ## Browser host network (Shape B)
 
-`/cp.html` Boot attaches a fabric `NetTunnel` before `createKernel`:
+SPA `/#/cp` Boot attaches a fabric `NetTunnel` before `createKernel`:
 
 - SharedWorker hub (`packages/fabric-hub`) assigns `10.250.x.1`
 - `createKernel({ net: wisp-stub, netTunnel, worker: true })` so kwnet gets eth0
@@ -84,7 +85,7 @@ Markers: `FABRIC_CP_ATTACHED`, `HOST_NET_OK` (dmesg shows `eth0: kwnet host netw
 
 **CoreDNS / containers (same host net):** After Ready, browser CP imports preloaded image tars (`npm run images:ensure` → `/artifacts/images/*.tar` → `ctr images import --local`) then polls for `kube-dns` / CoreDNS. Overlay module is present (`OVERLAY_OK`). Registry API is isomorphic same-origin `/v2` (Vite→wrangler locally; CF Pages+Worker in prod). Live guest pulls use fetchRoutes + `hosts.toml` → `unkube-registry` → `/v2` (marker `REGISTRY_PULL_OK`); preload remains the durable IfNotPresent path (`IMAGE_PRELOAD_OK` → `COREDNS_POD_RUNNING` / `CONTAINER_PROBE_OK`).
 
-**Hello + preview (UNK-18):** After image preload, Boot applies `hello` Deployment (`nginx:1.27-alpine`) + NodePort Service `:30080` + stub Ingress (`unkube-stub`, no controller). `/preview.html` joins Shape B fabric and loads the site via a CP BroadcastChannel gateway (in-guest curl) until direct `lanIp:30080` works (`FABRIC_GUEST_TCP_OK`).
+**Hello + preview (UNK-18):** After image preload, Boot applies `hello` Deployment (`nginx:1.27-alpine`) + NodePort Service `:30080` + stub Ingress (`unkube-stub`, no controller). SPA `/#/preview` loads via in-process `ClusterSession.previewFetch` (CP guest HTTP) until direct `lanIp:30080` works (`FABRIC_GUEST_TCP_OK`).
 
 **Also remaining:** full guest↔guest TCP (`FABRIC_GUEST_TCP_OK`). Stub `nft` for masquerade (no real netfilter).
 

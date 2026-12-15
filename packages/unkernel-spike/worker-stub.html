@@ -1,61 +1,17 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>unkube · worker stub</title>
-  <style>
-    body {
-      margin: 0;
-      font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
-      background: #f3f1ec;
-      color: #1c1b19;
-      padding: 1.25rem;
-    }
-    h1 { font-size: 1.1rem; margin: 0 0 0.5rem; }
-    h1 span { color: #0f6e56; }
-    .chip {
-      display: inline-block;
-      font-family: "IBM Plex Mono", Menlo, monospace;
-      font-size: 0.75rem;
-      background: #e8e4db;
-      border: 1px solid #cfc9bb;
-      padding: 0.2rem 0.55rem;
-      border-radius: 4px;
-    }
-    p { color: #5c584f; max-width: 36rem; line-height: 1.45; font-size: 0.9rem; }
-  </style>
-</head>
-<body>
-  <h1>un<span>kube</span> worker stub</h1>
-  <p>
-    Interim node tab for Play/Stop lifecycle. Real unkernel + kubelet join waits on
-    Shape B fabric and the k3s multi-worker gate (M3/M4).
-  </p>
-  <p>Node: <span class="chip" id="name">?</span> · state: <span class="chip" id="st">Booting</span></p>
-  <script type="module">
-    const params = new URLSearchParams(location.search);
-    const name = params.get("name") || "worker";
-    document.getElementById("name").textContent = name;
-    document.title = `unkube · ${name}`;
-    const st = document.getElementById("st");
-    st.textContent = "interim Ready";
-
-    window.addEventListener("message", (ev) => {
-      if (ev.data?.type === "unkube-worker-stop") {
-        st.textContent = "Stopping";
-        if (window.opener) {
-          window.opener.postMessage({ type: "unkube-worker-closed", name }, "*");
-        }
-        window.close();
-      }
-    });
-
-    window.addEventListener("beforeunload", () => {
-      if (window.opener) {
-        window.opener.postMessage({ type: "unkube-worker-closed", name }, "*");
-      }
-    });
-  </script>
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="refresh" content="0;url=/#/nodes/worker-1" />
+    <title>unkube node → SPA</title>
+    <script>
+      location.replace("/#/nodes/worker-1");
+    </script>
+  </head>
+  <body>
+    <p>
+      Node compute is a Dedicated Worker owned by the SPA, not this tab.
+      <a href="/#/nodes/worker-1">Open /#/nodes/worker-1</a>
+    </p>
+  </body>
 </html>

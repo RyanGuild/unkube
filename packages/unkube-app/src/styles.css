@@ -1,0 +1,263 @@
+:root {
+  --bg0: #0c1210;
+  --bg1: #121a17;
+  --bg2: #1a2621;
+  --line: #2a3d34;
+  --text: #d7e4dc;
+  --muted: #8aa396;
+  --accent: #3dba8b;
+  --warn: #c9a227;
+  --err: #d45d5d;
+  --ok: #3dba8b;
+  /* Local stacks only — COEP require-corp blocks Google Fonts CDN. */
+  --font: "Avenir Next", "Segoe UI", "Trebuchet MS", sans-serif;
+  --mono: "Cascadia Code", "Consolas", "Liberation Mono", monospace;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font);
+  background:
+    radial-gradient(1200px 600px at 10% -10%, #1a3329 0%, transparent 55%),
+    radial-gradient(900px 500px at 100% 0%, #152028 0%, transparent 50%),
+    var(--bg0);
+  color: var(--text);
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+.app {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-height: 100%;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  padding: 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg1) 88%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.brand {
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  font-size: 1.05rem;
+  color: var(--text);
+}
+
+.brand span {
+  color: var(--accent);
+}
+
+.nav {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.nav a {
+  padding: 0.35rem 0.65rem;
+  border-radius: 4px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 0.9rem;
+}
+
+.nav a:hover {
+  color: var(--text);
+  background: var(--bg2);
+}
+
+.nav a.active {
+  color: var(--bg0);
+  background: var(--accent);
+}
+
+.meta {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.15rem 0.45rem;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--bg2);
+}
+
+.chip.ok {
+  border-color: color-mix(in srgb, var(--ok) 50%, var(--line));
+  color: var(--ok);
+}
+
+.chip.warn {
+  border-color: color-mix(in srgb, var(--warn) 50%, var(--line));
+  color: var(--warn);
+}
+
+.chip.err {
+  border-color: color-mix(in srgb, var(--err) 50%, var(--line));
+  color: var(--err);
+}
+
+.main {
+  padding: 1.25rem;
+  max-width: 1100px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+h1 {
+  font-size: 1.35rem;
+  font-weight: 600;
+  margin: 0 0 0.35rem;
+}
+
+.lead {
+  color: var(--muted);
+  margin: 0 0 1.25rem;
+  max-width: 42rem;
+  line-height: 1.45;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+button {
+  font-family: var(--font);
+  font-size: 0.9rem;
+  padding: 0.45rem 0.85rem;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--text);
+  cursor: pointer;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg0);
+  font-weight: 600;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+button.danger {
+  border-color: color-mix(in srgb, var(--err) 55%, var(--line));
+  color: var(--err);
+}
+
+.console {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  line-height: 1.4;
+  background: #070b09;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0.75rem;
+  min-height: 280px;
+  max-height: min(60vh, 560px);
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.console .dim {
+  color: var(--muted);
+}
+
+.console .ok {
+  color: var(--ok);
+}
+
+.console .err {
+  color: var(--err);
+}
+
+.grid {
+  display: grid;
+  gap: 0.75rem;
+}
+
+@media (min-width: 720px) {
+  .grid.nodes {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.node-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bg1) 80%, transparent);
+}
+
+.node-row h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.node-row .sub {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+  margin-top: 0.2rem;
+}
+
+.preview-frame {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #fff;
+  color: #111;
+  min-height: 240px;
+  padding: 1rem;
+  overflow: auto;
+}
+
+.note {
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin-top: 0.75rem;
+}
