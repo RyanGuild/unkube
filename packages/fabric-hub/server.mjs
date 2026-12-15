@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { FrameDecoder, encodeFrame } from "./src/frame.js";
 import { parseDestIp } from "./src/ipv4.js";
+import { ISOLATION_HEADERS_WITH_CORP } from "../unkernel-spike/isolation-headers.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = __dirname;
@@ -25,11 +26,8 @@ const MIME = {
   ".svg": "image/svg+xml",
 };
 
-const ISOLATION = {
-  "Cross-Origin-Opener-Policy": "same-origin",
-  "Cross-Origin-Embedder-Policy": "require-corp",
-  "Cross-Origin-Resource-Policy": "same-origin",
-};
+/** Same policy as Vite spike — see packages/unkernel-spike/isolation-headers.js */
+const ISOLATION = ISOLATION_HEADERS_WITH_CORP;
 
 function send(res, status, body, headers = {}) {
   res.writeHead(status, { ...ISOLATION, ...headers });

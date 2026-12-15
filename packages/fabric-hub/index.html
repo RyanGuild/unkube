@@ -49,10 +49,15 @@
       COOP/COEP required for <code>SharedArrayBuffer</code>.
     </p>
     <ul>
-      <li><a href="/sab-smoke.html">M1 — SAB ring smoke (page ↔ SharedWorker)</a></li>
-      <li><a href="/demux.html">M2 — Two-node JS demux (open twice)</a></li>
-      <li><a href="/ws-smoke.html">M3 — WS fallback framing</a></li>
-      <li><a href="/guest-tunnel.html">M4 — unkernel netTunnel adapter (host-side)</a></li>
+      <li><a href="/sab-smoke.html" target="unkube-fabric-sab-smoke">M1 — SAB ring smoke (page ↔ SharedWorker)</a></li>
+      <li>
+        M2 — Two-node JS demux
+        <a href="/demux.html" target="unkube-fabric-demux-a">peer A</a>
+        ·
+        <a href="/demux.html" target="unkube-fabric-demux-b">peer B</a>
+      </li>
+      <li><a href="/ws-smoke.html" target="unkube-fabric-ws-smoke">M3 — WS fallback framing</a></li>
+      <li><a href="/guest-tunnel.html" target="unkube-fabric-guest-tunnel">M4 — unkernel netTunnel adapter (host-side)</a></li>
     </ul>
     <div class="gate" id="gate">checking isolation…</div>
     <script type="module">
