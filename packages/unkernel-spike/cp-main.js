@@ -79,11 +79,22 @@ async function bootCp() {
       life,
       log: (m) => {
         log(`<span class="dim">${m}</span>\n`);
-        if (/REGISTRY_|LIVE_PULL|IMPORT_LIVE|BRIDGE_|CTR_PULL|IMAGE_PRELOAD/.test(String(m))) {
+        if (/REGISTRY_|LIVE_PULL|IMPORT_LIVE|BRIDGE_|CTR_PULL|IMAGE_PRELOAD|PREVIEW_GATEWAY/.test(String(m))) {
           console.log(String(m));
         }
       },
       onOutput: (bytes) => appendText(new TextDecoder().decode(bytes)),
+      // Arm BroadcastChannel gateway as soon as apiserver is Ready (before
+      // image/registry/CoreDNS/hello tail). Fixes false "CP not Ready".
+      onGatewayReady(h) {
+        handle = h;
+        announcePreviewCp();
+        console.log("PREVIEW_GATEWAY_ARMED", {
+          lanIp: h.lanIp,
+          markers: h.markers,
+          httpOk: h.hello?.httpOk,
+        });
+      },
     });
     const marks = handle.markers || [];
     const cdCls = marks.includes("COREDNS_IN_GUEST_OK") ? "ok" : "err";
@@ -250,11 +261,19 @@ previewBc.onmessage = (ev) => {
   if (msg.type !== "preview-fetch" || !msg.id) return;
   void (async () => {
     if (!handle?.previewFetch) {
+      const cp = life.cp;
+      const error =
+        cp === CpState.Booting
+          ? "CP still Booting — wait for PREVIEW_GATEWAY_ARMED (apiserver Ready)"
+          : cp === CpState.Ready
+            ? "CP Ready but gateway lost — hard-refresh CP tab and Boot again (Vite HMR clears handle)"
+            : "CP not Ready — Boot CP first";
       previewBc.postMessage({
         type: "preview-response",
         id: msg.id,
         ok: false,
-        error: "CP not Ready — Boot CP first",
+        error,
+        cpState: cp,
       });
       return;
     }

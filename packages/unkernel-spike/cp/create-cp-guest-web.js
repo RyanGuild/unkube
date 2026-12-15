@@ -76,6 +76,8 @@ export async function loadKubeSoloBinary(url = "/artifacts/kubesolo") {
  * @param {string} [opts.kubesoloUrl]
  * @param {boolean} [opts.fabric] default true — attach Shape B host net
  * @param {ReturnType<typeof createLifecycle>} [opts.life]
+ * @param {(handle: object) => void} [opts.onGatewayReady] fired right after
+ *   apiserver Ready so preview BroadcastChannel can fetch before workload probes finish
  */
 export async function createCpGuestWeb(opts = {}) {
   const log = opts.log || defaultLog;
@@ -313,8 +315,86 @@ echo NETCHECK_DONE
   markers.push("CP_BROWSER_BOOT_OK");
   log("CP_BROWSER_BOOT_OK");
 
+  // Preview gateway must arm as soon as apiserver is Ready — not after the
+  // long image/registry/CoreDNS/hello tail. Otherwise preview Load fails with
+  // "CP not Ready" while the term already shows FABRIC + Ready.
+  let hello = {
+    nodePort: 30080,
+    svcOk: false,
+    podRunning: false,
+    httpOk: false,
+    ingressStubOk: false,
+    previewUrl: "http://127.0.0.1:80/",
+  };
+  let kubeconfig = null;
+  let corednsOk = false;
+  let stopped = false;
+
+  async function previewFetch(url = hello.previewUrl || `http://127.0.0.1:80/`) {
+    const r = await guest(vm, helloPreviewFetchScript(url), { timeout: 30_000 });
+    const out = String(r.stdout || "");
+    const bodyMatch = out.match(
+      /PREVIEW_BODY_BEGIN\n([\s\S]*?)\nPREVIEW_BODY_END/,
+    );
+    return {
+      ok: /PREVIEW_FETCH_OK/.test(out) || r.exitCode === 0,
+      statusLine: out.split("\n").find((l) => /PREVIEW_FETCH_RC=/.test(l)) || "",
+      body: bodyMatch ? bodyMatch[1] : "",
+      raw: out,
+    };
+  }
+
+  async function stop(reason = "stop") {
+    if (stopped) return;
+    stopped = true;
+    life.cpStop(reason);
+    await safePoweroff(vm);
+    fabric?.close();
+    life.cpAbsent(reason);
+  }
+
+  const handle = {
+    vm,
+    state: () => life.cp,
+    life,
+    markers,
+    get kubeconfigPath() {
+      return manifest.kubesolo.kubeconfigPath;
+    },
+    get kubeconfig() {
+      return kubeconfig;
+    },
+    versionBody,
+    lanIp: fabric?.lanIp ?? null,
+    fabricPath: fabric?.path ?? null,
+    get corednsOk() {
+      return corednsOk;
+    },
+    hello,
+    get elapsedMs() {
+      return Math.round(performance.now() - t0);
+    },
+    stop,
+    previewFetch,
+    async probe() {
+      const r = await guest(vm, PROBE_SCRIPT, { timeout: 60_000 });
+      return r.exitCode === 0;
+    },
+  };
+
+  // Publish gateway immediately so BroadcastChannel Load works mid-boot.
+  if (typeof opts.onGatewayReady === "function") {
+    try {
+      opts.onGatewayReady(handle);
+      markers.push("PREVIEW_GATEWAY_ARMED");
+      log("PREVIEW_GATEWAY_ARMED (apiserver Ready; workloads still probing)");
+    } catch (e) {
+      log(`onGatewayReady failed: ${e?.message || e}`);
+    }
+  }
+
   const kc = await guest(vm, KUBECONFIG_CAPTURE_SCRIPT);
-  const kubeconfig = parseKubeconfig(kc.stdout);
+  kubeconfig = parseKubeconfig(kc.stdout);
 
   // Import preloaded images into guest containerd before workload probes.
   if (preloadMounted > 0) {
@@ -368,7 +448,6 @@ echo NETCHECK_DONE
   // CoreDNS pods use the same kwnet/fabric host network as the CP guest.
   const corednsTimeoutMs = opts.corednsTimeoutMs ?? 180_000;
   const corednsDeadline = performance.now() + corednsTimeoutMs;
-  let corednsOk = false;
   let corednsAttempt = 0;
   let corednsDetail = "";
   while (performance.now() < corednsDeadline) {
@@ -438,14 +517,6 @@ echo NETCHECK_DONE
   }
 
   // Hello-world Deployment + NodePort (:30080) + stub Ingress object.
-  let hello = {
-    nodePort: 30080,
-    svcOk: false,
-    podRunning: false,
-    httpOk: false,
-    ingressStubOk: false,
-    previewUrl: "http://127.0.0.1:80/",
-  };
   {
     const hw = await guest(vm, HELLO_APPLY_SCRIPT, { timeout: 240_000 });
     const hout = String(hw.stdout || "");
@@ -477,55 +548,16 @@ echo NETCHECK_DONE
     if (pu) hello.previewUrl = pu[1];
   }
 
-  let stopped = false;
-  async function stop(reason = "stop") {
-    if (stopped) return;
-    stopped = true;
-    life.cpStop(reason);
-    await safePoweroff(vm);
-    fabric?.close();
-    life.cpAbsent(reason);
+  // Re-announce after hello markers so preview chips pick up httpOk / URL.
+  if (typeof opts.onGatewayReady === "function") {
+    try {
+      opts.onGatewayReady(handle);
+    } catch {
+      /* ignore */
+    }
   }
 
-  /**
-   * In-guest HTTP GET (preview gateway). Direct browser→NodePort needs
-   * FABRIC_GUEST_TCP_OK; until then preview.html uses this via BroadcastChannel.
-   * @param {string} [url]
-   */
-  async function previewFetch(url = hello.previewUrl || `http://127.0.0.1:80/`) {
-    const r = await guest(vm, helloPreviewFetchScript(url), { timeout: 30_000 });
-    const out = String(r.stdout || "");
-    const bodyMatch = out.match(
-      /PREVIEW_BODY_BEGIN\n([\s\S]*?)\nPREVIEW_BODY_END/,
-    );
-    return {
-      ok: /PREVIEW_FETCH_OK/.test(out) || r.exitCode === 0,
-      statusLine: out.split("\n").find((l) => /PREVIEW_FETCH_RC=/.test(l)) || "",
-      body: bodyMatch ? bodyMatch[1] : "",
-      raw: out,
-    };
-  }
-
-  return {
-    vm,
-    state: () => life.cp,
-    life,
-    markers,
-    kubeconfigPath: manifest.kubesolo.kubeconfigPath,
-    kubeconfig,
-    versionBody,
-    lanIp: fabric?.lanIp ?? null,
-    fabricPath: fabric?.path ?? null,
-    corednsOk,
-    hello,
-    elapsedMs: Math.round(performance.now() - t0),
-    stop,
-    previewFetch,
-    async probe() {
-      const r = await guest(vm, PROBE_SCRIPT, { timeout: 60_000 });
-      return r.exitCode === 0;
-    },
-  };
+  return handle;
 }
 
 async function safePoweroff(vm) {
