@@ -227,6 +227,8 @@ function announcePreviewCp() {
     type: "cp-hello",
     lanIp: handle.lanIp,
     nodePort: handle.hello?.nodePort ?? 30080,
+    previewUrl: handle.hello?.previewUrl || "http://127.0.0.1:80/",
+    httpOk: Boolean(handle.hello?.httpOk),
     markers: handle.markers,
   });
 }

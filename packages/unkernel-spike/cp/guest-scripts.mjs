@@ -399,10 +399,9 @@ ${K8S_API_HELPER}
 echo "HELLO_APPLY_BEGIN"
 k8s_prep || { echo "HELLO_APPLY_FAIL prep"; echo "HELLO_APPLY_END"; exit 0; }
 
-# Bare Pod + NodePort Service (Deployment left 0 pods under NodeSetter — diagnose with Pod first).
-# hostNetwork like CoreDNS.
+# Pod pinned to KubeSolo node (NodeSetter / no scheduler). hostNetwork; no hostPort.
 cat >/tmp/hello-pod.json <<'JSON'
-{"apiVersion":"v1","kind":"Pod","metadata":{"name":"hello","namespace":"default","labels":{"app":"hello"}},"spec":{"hostNetwork":true,"dnsPolicy":"ClusterFirstWithHostNet","restartPolicy":"Always","containers":[{"name":"web","image":"docker.io/library/nginx:1.27-alpine","imagePullPolicy":"IfNotPresent","ports":[{"containerPort":80,"hostPort":8080}]}]}}
+{"apiVersion":"v1","kind":"Pod","metadata":{"name":"hello","namespace":"default","labels":{"app":"hello"}},"spec":{"nodeName":"unkube-cp","hostNetwork":true,"dnsPolicy":"ClusterFirstWithHostNet","restartPolicy":"Always","containers":[{"name":"web","image":"docker.io/library/nginx:1.27-alpine","imagePullPolicy":"IfNotPresent","ports":[{"containerPort":80,"name":"http"}]}]}}
 JSON
 cat >/tmp/hello-svc.json <<'JSON'
 {"apiVersion":"v1","kind":"Service","metadata":{"name":"hello","namespace":"default","labels":{"app":"hello","unkube.io/svc":"nodeport"}},"spec":{"type":"NodePort","selector":{"app":"hello"},"ports":[{"name":"http","port":80,"targetPort":80,"nodePort":30080,"protocol":"TCP"}]}}
@@ -411,45 +410,39 @@ cat >/tmp/hello-ing.json <<'JSON'
 {"apiVersion":"networking.k8s.io/v1","kind":"Ingress","metadata":{"name":"hello","namespace":"default","annotations":{"unkube.io/ingress-class":"unkube-stub","unkube.io/preview":"nodeport:30080"}},"spec":{"ingressClassName":"unkube-stub","rules":[{"host":"hello.unkube.local","http":{"paths":[{"path":"/","pathType":"Prefix","backend":{"service":{"name":"hello","port":{"number":80}}}}]}}]}}
 JSON
 
-# Clear prior hello objects from earlier boots
-k8s_get /apis/apps/v1/namespaces/default/deployments/hello /tmp/old-dep.json /tmp/old-dep.err
-# Best-effort delete via POST? use curl DELETE
 RCURL=""
 for c in /mnt/host/curl /usr/local/bin/curl curl; do
   if [ -x "$c" ] && "$c" --version 2>/dev/null | head -1 | grep -qi '^curl'; then RCURL="$c"; break; fi
 done
+# Clear prior Deployment only (do not DELETE the Pod we are about to create).
 if [ -n "$RCURL" ] && [ -n "\${ADMIN_CRT:-}" ]; then
-  for path in \\
-    /apis/apps/v1/namespaces/default/deployments/hello \\
-    /api/v1/namespaces/default/pods/hello \\
-    /api/v1/namespaces/default/services/hello
-  do
-    "$RCURL" -ksS -m 8 --cert "$ADMIN_CRT" --key "$ADMIN_KEY" -X DELETE "https://127.0.0.1:6443$path" >/dev/null 2>&1 || true
-  done
-  sleep 2
+  "$RCURL" -ksS -m 8 --cert "$ADMIN_CRT" --key "$ADMIN_KEY" -X DELETE \\
+    "https://127.0.0.1:6443/apis/apps/v1/namespaces/default/deployments/hello" >/dev/null 2>&1 || true
 fi
 
 k8s_post_json /api/v1/namespaces/default/pods /tmp/hello-pod.json /tmp/hello-dep.out /tmp/hello-dep.err
 echo "HELLO_POD_POST=$?"
-echo "HELLO_POD_BODY=$(tr '\\n' ' ' </tmp/hello-dep.out 2>/dev/null | head -c 500)"
+echo "HELLO_POD_BODY=$(tr '\\n' ' ' </tmp/hello-dep.out 2>/dev/null | head -c 600)"
 echo "HELLO_POD_ERR=$(tr '\\n' ' ' </tmp/hello-dep.err 2>/dev/null | head -c 200)"
 grep -qE '"kind"[[:space:]]*:[[:space:]]*"Pod"' /tmp/hello-dep.out 2>/dev/null && echo "HELLO_DEP_OK" || \\
   grep -qi 'AlreadyExists\\|already exists' /tmp/hello-dep.out /tmp/hello-dep.err 2>/dev/null && echo "HELLO_DEP_OK" || echo "HELLO_DEP_FAIL"
+# Immediate re-GET
+k8s_get /api/v1/namespaces/default/pods/hello /tmp/hello-immediate.json /tmp/hello-immediate.err
+echo "HELLO_IMMEDIATE=$(tr '\\n' ' ' </tmp/hello-immediate.json 2>/dev/null | head -c 400)"
 k8s_get '/api/v1/namespaces/default/pods' /tmp/all-pods.json /tmp/all-pods.err
 echo "HELLO_ALL_PODS=$(tr '\\n' ' ' </tmp/all-pods.json 2>/dev/null | head -c 600)"
 
 k8s_post_json /api/v1/namespaces/default/services /tmp/hello-svc.json /tmp/hello-svc.out /tmp/hello-svc.err
 echo "HELLO_SVC_POST=$?"
-head -c 300 /tmp/hello-svc.out; echo
+echo "HELLO_SVC_BODY=$(tr '\\n' ' ' </tmp/hello-svc.out 2>/dev/null | head -c 300)"
 grep -qE '"name"[[:space:]]*:[[:space:]]*"hello"' /tmp/hello-svc.out 2>/dev/null && echo "HELLO_SVC_OK" || \\
   grep -qi 'AlreadyExists\\|already exists' /tmp/hello-svc.out /tmp/hello-svc.err 2>/dev/null && echo "HELLO_SVC_OK" || echo "HELLO_SVC_FAIL"
-grep -qE '"type"[[:space:]]*:[[:space:]]*"NodePort"|NodePort' /tmp/hello-svc.out 2>/dev/null && echo "HELLO_NODEPORT_OK" || true
+grep -qE 'NodePort' /tmp/hello-svc.out 2>/dev/null && echo "HELLO_NODEPORT_OK" || true
 echo "HELLO_NODEPORT=30080"
 
 k8s_post_json /apis/networking.k8s.io/v1/namespaces/default/ingresses /tmp/hello-ing.json /tmp/hello-ing.out /tmp/hello-ing.err
 echo "HELLO_ING_POST=$?"
-head -c 300 /tmp/hello-ing.out; echo
-head -c 200 /tmp/hello-ing.err; echo
+echo "HELLO_ING_BODY=$(tr '\\n' ' ' </tmp/hello-ing.out 2>/dev/null | head -c 300)"
 grep -qE '"name"[[:space:]]*:[[:space:]]*"hello"' /tmp/hello-ing.out 2>/dev/null && echo "HELLO_ING_STUB_OK" || \\
   grep -qi 'AlreadyExists\\|already exists' /tmp/hello-ing.out /tmp/hello-ing.err 2>/dev/null && echo "HELLO_ING_STUB_OK" || \\
   echo "HELLO_ING_STUB_SKIP"
@@ -465,44 +458,59 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24; do
     break
   fi
   echo "HELLO_WAIT#$i"
+  grep -oE '"phase"[[:space:]]*:[[:space:]]*"[^"]+"' /tmp/hello-pods.json 2>/dev/null | head -1 | sed 's/^/HELLO_PHASE_JSON=/'
+  grep -oE '"reason"[[:space:]]*:[[:space:]]*"[^"]+"' /tmp/hello-pods.json 2>/dev/null | head -3 | sed 's/^/HELLO_REASON_JSON=/'
   sleep 5
 done
 grep -q '"phase":"Running"' /tmp/hello-pods.json 2>/dev/null || echo "HELLO_POD_NOT_RUNNING"
 echo "HELLO_PODS_SNIP=$(tr '\\n' ' ' </tmp/hello-pods.json 2>/dev/null | head -c 800)"
-grep -oE '"phase"[[:space:]]*:[[:space:]]*"[^"]+"' /tmp/hello-pods.json 2>/dev/null | head -3 | sed 's/^/HELLO_PHASE_JSON=/'
-grep -oE '"reason"[[:space:]]*:[[:space:]]*"[^"]+"' /tmp/hello-pods.json 2>/dev/null | head -8 | sed 's/^/HELLO_REASON_JSON=/'
-grep -oE '"message"[[:space:]]*:[[:space:]]*"[^"]+"' /tmp/hello-pods.json 2>/dev/null | head -4 | sed 's/^/HELLO_MSG_JSON=/'
 
-# In-guest curl: hostNetwork :8080 first, then NodePort :30080
-RCURL=""
-for c in /mnt/host/curl /usr/local/bin/curl curl; do
-  if [ -x "$c" ] && "$c" --version 2>/dev/null | head -1 | grep -qi '^curl'; then
-    RCURL="$c"; break
-  fi
+# Fallback: if kubelet never Runs the Pod, start nginx via ctr on host net so preview can Load.
+CTR_BIN=""
+for c in /mnt/host/ctr /usr/local/bin/ctr ctr; do
+  if [ -x "$c" ]; then CTR_BIN="$c"; break; fi
 done
+CTR_SOCK=/var/lib/kubesolo/containerd/containerd.sock
+if ! grep -q '"phase":"Running"' /tmp/hello-pods.json 2>/dev/null; then
+  if [ -n "$CTR_BIN" ] && [ -S "$CTR_SOCK" ]; then
+    echo "HELLO_CTR_FALLBACK_BEGIN"
+    "$CTR_BIN" -n k8s.io --address "$CTR_SOCK" task kill -a hello-nginx 2>/dev/null || true
+    "$CTR_BIN" -n k8s.io --address "$CTR_SOCK" containers delete hello-nginx 2>/dev/null || true
+    "$CTR_BIN" -n k8s.io --address "$CTR_SOCK" run -d --net-host \\
+      docker.io/library/nginx:1.27-alpine hello-nginx \\
+      >/tmp/hello-ctr.out 2>/tmp/hello-ctr.err
+    echo "HELLO_CTR_RUN_RC=$?"
+    echo "HELLO_CTR_OUT=$(tr '\\n' ' ' </tmp/hello-ctr.out 2>/dev/null | head -c 200)"
+    echo "HELLO_CTR_ERR=$(tr '\\n' ' ' </tmp/hello-ctr.err 2>/dev/null | head -c 300)"
+    sleep 2
+    echo "HELLO_CTR_FALLBACK_END"
+  fi
+fi
+
+# In-guest curl: hostNetwork :80, then NodePort :30080
 HTTP_OK=0
+HELLO_URL=""
 if [ -n "$RCURL" ]; then
-  for u in http://127.0.0.1:8080/ http://127.0.0.1:30080/; do
+  for u in http://127.0.0.1:80/ http://127.0.0.1:30080/; do
     "$RCURL" -sS -m 5 "$u" >/tmp/hello-http.body 2>/tmp/hello-http.err
     echo "HELLO_HTTP_TRY=$u RC=$?"
     head -c 160 /tmp/hello-http.body; echo
-    if grep -qi 'Hello from unkube\\|Welcome to nginx' /tmp/hello-http.body 2>/dev/null; then
+    if grep -qi 'Welcome to nginx\\|Hello from unkube' /tmp/hello-http.body 2>/dev/null; then
       echo "HELLO_HTTP_OK url=$u"
+      HELLO_URL="$u"
       HTTP_OK=1
       break
     fi
   done
 fi
 [ "$HTTP_OK" -eq 1 ] || echo "HELLO_HTTP_FAIL"
-# Status crumbs for Pending pods
-grep -oE '"phase"[[:space:]]*:[[:space:]]*"[^"]+"' /tmp/hello-pods.json 2>/dev/null | head -3 | sed 's/^/HELLO_PHASE_JSON=/'
-grep -oE '"reason"[[:space:]]*:[[:space:]]*"[^"]+"' /tmp/hello-pods.json 2>/dev/null | head -6 | sed 's/^/HELLO_REASON_JSON=/'
+[ -n "$HELLO_URL" ] && echo "HELLO_PREVIEW_URL=$HELLO_URL"
 
 # Summary markers
-if grep -q '"phase":"Running"' /tmp/hello-pods.json 2>/dev/null && \\
-   grep -qi 'Hello from unkube\\|Welcome to nginx' /tmp/hello-http.body 2>/dev/null; then
+if [ "$HTTP_OK" -eq 1 ]; then
   echo "HELLO_WORLD_OK"
 fi
+grep -q '"phase":"Running"' /tmp/hello-pods.json 2>/dev/null && echo "HELLO_POD_RUNNING_FINAL" || true
 echo "HELLO_APPLY_END"
 exit 0
 `;

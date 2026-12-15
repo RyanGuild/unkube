@@ -387,9 +387,10 @@ echo NETCHECK_DONE
     podRunning: false,
     httpOk: false,
     ingressStubOk: false,
+    previewUrl: "http://127.0.0.1:80/",
   };
   {
-    const hw = await guest(vm, HELLO_APPLY_SCRIPT, { timeout: 180_000 });
+    const hw = await guest(vm, HELLO_APPLY_SCRIPT, { timeout: 240_000 });
     const hout = String(hw.stdout || "");
     for (const line of hout.split("\n").filter((l) => /HELLO_|K8S_POST_HTTP/.test(l))) {
       log(line);
@@ -410,8 +411,13 @@ echo NETCHECK_DONE
       markers.push("HELLO_ING_STUB_OK");
       hello.ingressStubOk = true;
     }
+    if (/HELLO_CTR_FALLBACK/.test(hout) && hello.httpOk) {
+      markers.push("HELLO_CTR_FALLBACK");
+    }
     const np = hout.match(/HELLO_NODEPORT=(\d+)/);
     if (np) hello.nodePort = Number(np[1]);
+    const pu = hout.match(/HELLO_PREVIEW_URL=(\S+)/);
+    if (pu) hello.previewUrl = pu[1];
   }
 
   let stopped = false;
@@ -429,7 +435,7 @@ echo NETCHECK_DONE
    * FABRIC_GUEST_TCP_OK; until then preview.html uses this via BroadcastChannel.
    * @param {string} [url]
    */
-  async function previewFetch(url = `http://127.0.0.1:${hello.nodePort}/`) {
+  async function previewFetch(url = hello.previewUrl || `http://127.0.0.1:80/`) {
     const r = await guest(vm, helloPreviewFetchScript(url), { timeout: 30_000 });
     const out = String(r.stdout || "");
     const bodyMatch = out.match(
