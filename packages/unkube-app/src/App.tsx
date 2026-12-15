@@ -4,6 +4,10 @@ import { Layout } from "./components/Layout";
 import ClusterOverview from "./routes/ClusterOverview";
 import CpPanel from "./routes/CpPanel";
 import NodePanel from "./routes/NodePanel";
+import NodesPanel from "./routes/NodesPanel";
+import PodsPanel from "./routes/PodsPanel";
+import ServicesPanel from "./routes/ServicesPanel";
+import IngressesPanel from "./routes/IngressesPanel";
 import PreviewPanel from "./routes/PreviewPanel";
 
 function Shell(props: { children: any }) {
@@ -20,8 +24,12 @@ export default function App() {
     <HashRouter root={Shell}>
       <Route path="/" component={ClusterOverview} />
       <Route path="/cluster" component={ClusterOverview} />
-      <Route path="/cp" component={CpPanel} />
+      <Route path="/nodes" component={NodesPanel} />
       <Route path="/nodes/:id" component={NodePanel} />
+      <Route path="/pods" component={PodsPanel} />
+      <Route path="/services" component={ServicesPanel} />
+      <Route path="/ingresses" component={IngressesPanel} />
+      <Route path="/cp" component={CpPanel} />
       <Route path="/preview" component={PreviewPanel} />
     </HashRouter>
   );

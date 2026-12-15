@@ -1,6 +1,7 @@
 import { useParams } from "@solidjs/router";
 import { useClusterSession } from "../session/ClusterSessionContext";
 import { Console } from "../components/Console";
+import { StatusChip } from "../components/StatusChip";
 
 export default function NodePanel() {
   const params = useParams();
@@ -15,11 +16,13 @@ export default function NodePanel() {
 
   return (
     <>
-      <h1>Node {name()}</h1>
-      <p class="lead">
-        Dedicated Worker kernel (not a browser tab). Play spawns the worker;
-        Stop poweroffs + terminates it. CP stays up.
-      </p>
+      <header class="page-head">
+        <h1>Node {name()}</h1>
+        <p class="lead">
+          Dedicated Worker kernel (not a browser tab). Play spawns the worker;
+          Stop poweroffs + terminates it. CP stays up.
+        </p>
+      </header>
 
       <div class="row">
         <button
@@ -38,7 +41,7 @@ export default function NodePanel() {
         >
           Stop
         </button>
-        <span class="chip">{st()}</span>
+        <StatusChip label={st()} state={st()} />
         {info()?.lanIp ? <span class="chip ok">lan {info()!.lanIp}</span> : null}
       </div>
 

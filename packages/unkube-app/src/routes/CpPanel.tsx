@@ -1,5 +1,6 @@
 import { useClusterSession } from "../session/ClusterSessionContext";
 import { Console } from "../components/Console";
+import { StatusChip } from "../components/StatusChip";
 
 export default function CpPanel() {
   const { session, snap } = useClusterSession();
@@ -7,11 +8,14 @@ export default function CpPanel() {
 
   return (
     <>
-      <h1>Control plane</h1>
-      <p class="lead">
-        Alpine + KubeSolo via <code>createKernel(&#123; worker: true &#125;)</code>.
-        Leaving this route does not Stop the guest.
-      </p>
+      <header class="page-head">
+        <h1>Control plane</h1>
+        <p class="lead">
+          Alpine + KubeSolo via <code>createKernel(&#123; worker: true &#125;)</code>.
+          Leaving this route does not Stop the guest — use the logs tray for a
+          live tail while you browse.
+        </p>
+      </header>
 
       <div class="row">
         <button
@@ -35,7 +39,7 @@ export default function CpPanel() {
         >
           Stop
         </button>
-        <span class="chip">{snap().cpState}</span>
+        <StatusChip label={snap().cpState} state={snap().cpState} />
         {snap().cpLanIp ? (
           <span class="chip ok">lan {snap().cpLanIp}</span>
         ) : null}

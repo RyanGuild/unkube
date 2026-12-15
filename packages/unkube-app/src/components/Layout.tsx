@@ -1,14 +1,36 @@
 import { A, useLocation } from "@solidjs/router";
-import { createEffect, on } from "solid-js";
+import { createEffect, For, on } from "solid-js";
 import { useClusterSession } from "../session/ClusterSessionContext";
+import { LogsTray } from "./LogsTray";
+import { StatusChip } from "./StatusChip";
 
-function chipClass(state: string) {
-  if (state === "Ready") return "chip ok";
-  if (state === "Booting" || state === "Stopping" || state === "Joining")
-    return "chip warn";
-  if (state === "Absent") return "chip";
-  return "chip err";
-}
+const NAV = [
+  {
+    label: "Overview",
+    items: [{ href: "/", end: true as boolean | undefined, title: "Cluster", hint: "Play / Stop" }],
+  },
+  {
+    label: "Workloads",
+    items: [
+      { href: "/nodes", title: "Nodes", hint: "Dedicated Workers" },
+      { href: "/pods", title: "Pods", hint: "Guest workloads" },
+    ],
+  },
+  {
+    label: "Networking",
+    items: [
+      { href: "/services", title: "Services", hint: "NodePorts" },
+      { href: "/ingresses", title: "Ingresses", hint: "Preview hosts" },
+    ],
+  },
+  {
+    label: "Runtime",
+    items: [
+      { href: "/cp", title: "Control plane", hint: "KubeSolo console" },
+      { href: "/preview", title: "Preview", hint: "Hello gateway" },
+    ],
+  },
+] as const;
 
 export function Layout(props: { children: any }) {
   const { session, snap } = useClusterSession();
@@ -30,37 +52,93 @@ export function Layout(props: { children: any }) {
     return s.ok ? "JSPI ok" : "JSPI missing";
   };
 
+  const pathActive = (href: string, end?: boolean) => {
+    const p = loc.pathname;
+    if (end) return p === "/" || p === "/cluster";
+    if (href === "/nodes") return p === "/nodes" || p.startsWith("/nodes/");
+    return p === href || p.startsWith(`${href}/`);
+  };
+
+  const flatNav = () =>
+    NAV.flatMap((section) =>
+      section.items.map((item) => ({
+        href: item.href,
+        title: item.title,
+        end: "end" in item ? Boolean(item.end) : false,
+      })),
+    );
+
   return (
-    <div class="app">
-      <header class="top">
-        <A href="/" class="brand" end>
-          un<span>kube</span>
-        </A>
-        <nav class="nav">
-          <A href="/" end activeClass="active">
-            Cluster
+    <div class="shell">
+      <div class="shell-glow" aria-hidden="true" />
+      <aside class="sidebar">
+        <div class="sidebar-brand">
+          <A href="/" class="brand" end>
+            <span class="brand-mark" aria-hidden="true" />
+            <span class="brand-text">
+              un<span>kube</span>
+            </span>
           </A>
-          <A href="/cp" activeClass="active">
-            CP
-          </A>
-          <A href="/nodes/worker-1" activeClass="active">
-            worker-1
-          </A>
-          <A href="/preview" activeClass="active">
-            Preview
-          </A>
+          <p class="brand-tag">Browser cluster · soft-nav</p>
+        </div>
+
+        <nav class="side-nav" aria-label="Main">
+          <For each={[...NAV]}>
+            {(section) => (
+              <div class="nav-section">
+                <p class="nav-label">{section.label}</p>
+                <For each={[...section.items]}>
+                  {(item) => {
+                    const end = "end" in item ? Boolean(item.end) : false;
+                    return (
+                      <A
+                        href={item.href}
+                        end={end || undefined}
+                        class="nav-link"
+                        classList={{ active: pathActive(item.href, end) }}
+                      >
+                        <span class="nav-title">{item.title}</span>
+                        <span class="nav-hint">{item.hint}</span>
+                      </A>
+                    );
+                  }}
+                </For>
+              </div>
+            )}
+          </For>
         </nav>
-        <div class="meta">
-          <span class={snap().support?.ok ? "chip ok" : "chip err"}>
-            {supportLabel()}
-          </span>
-          <span class={chipClass(snap().cpState)}>CP {snap().cpState}</span>
+
+        <div class="sidebar-meta">
+          <StatusChip
+            label={supportLabel()}
+            state={snap().support?.ok ? "ok" : "err"}
+          />
+          <StatusChip label={`CP ${snap().cpState}`} state={snap().cpState} />
           <span class="chip" title="Session survives soft-nav">
             nav#{snap().navGeneration}
           </span>
         </div>
-      </header>
-      <main class="main">{props.children}</main>
+      </aside>
+
+      <div class="shell-main">
+        <main class="main-pane" id="main">
+          <nav class="mobile-nav" aria-label="Mobile">
+            <For each={flatNav()}>
+              {(item) => (
+                <A
+                  href={item.href}
+                  end={item.end || undefined}
+                  classList={{ active: pathActive(item.href, item.end) }}
+                >
+                  {item.title}
+                </A>
+              )}
+            </For>
+          </nav>
+          {props.children}
+        </main>
+        <LogsTray />
+      </div>
     </div>
   );
 }
