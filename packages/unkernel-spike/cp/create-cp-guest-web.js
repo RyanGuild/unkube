@@ -26,10 +26,14 @@ import {
   IMAGE_IMPORT_SCRIPT,
   HELLO_APPLY_SCRIPT,
   helloPreviewFetchScript,
+  registryMirrorScript,
+  registryPullScript,
   manifest,
 } from "./guest-scripts.mjs";
 import { createLifecycle } from "./lifecycle.mjs";
 import { attachFabricNet } from "./attach-fabric-net.js";
+import { LIVE_PULL_IMAGE } from "./registry-bridge.js";
+import { liveProxyPullToOciTar } from "./live-proxy-pull.js";
 import preloadImages from "./preload-images.json" with { type: "json" };
 
 const PRELOAD_IMAGES = preloadImages.images;
@@ -72,6 +76,8 @@ export async function loadKubeSoloBinary(url = "/artifacts/kubesolo") {
  * @param {string} [opts.kubesoloUrl]
  * @param {boolean} [opts.fabric] default true — attach Shape B host net
  * @param {ReturnType<typeof createLifecycle>} [opts.life]
+ * @param {(handle: object) => void} [opts.onGatewayReady] fired right after
+ *   apiserver Ready so preview BroadcastChannel can fetch before workload probes finish
  */
 export async function createCpGuestWeb(opts = {}) {
   const log = opts.log || defaultLog;
@@ -164,6 +170,26 @@ export async function createCpGuestWeb(opts = {}) {
     }
   }
   if (preloadMounted > 0) markers.push("IMAGE_TARS_MOUNTED");
+
+  // Live pull a non-preloaded image via isomorphic /v2 (KubeSolo ctr lacks
+  // Streaming RPC, so guest `ctr pull` cannot work — host fetch + import --local).
+  let livePull = null;
+  if (opts.liveRegistryPull !== false) {
+    try {
+      livePull = await liveProxyPullToOciTar({
+        log: (m) => log(m),
+        proxyBase: opts.registryProxyBase,
+      });
+      hostFs.writeFile(`/images/${livePull.file}`, livePull.tar, { mode: 0o644 });
+      markers.push("REGISTRY_LIVE_TAR_MOUNTED");
+      log(
+        `mounted /mnt/host/images/${livePull.file} (${livePull.tar.byteLength} B) via /v2 live pull`,
+      );
+    } catch (e) {
+      log(`WARN: live registry pull failed: ${e?.message || e}`);
+      markers.push("REGISTRY_LIVE_TAR_FAIL");
+    }
+  }
 
   // Same-origin default: COEP blocks cross-origin GitHub release fetches.
   const distroUrl = opts.distroUrl || `/artifacts/${manifest.unkernel.distro.file}`;
@@ -289,8 +315,86 @@ echo NETCHECK_DONE
   markers.push("CP_BROWSER_BOOT_OK");
   log("CP_BROWSER_BOOT_OK");
 
+  // Preview gateway must arm as soon as apiserver is Ready — not after the
+  // long image/registry/CoreDNS/hello tail. Otherwise preview Load fails with
+  // "CP not Ready" while the term already shows FABRIC + Ready.
+  let hello = {
+    nodePort: 30080,
+    svcOk: false,
+    podRunning: false,
+    httpOk: false,
+    ingressStubOk: false,
+    previewUrl: "http://127.0.0.1:80/",
+  };
+  let kubeconfig = null;
+  let corednsOk = false;
+  let stopped = false;
+
+  async function previewFetch(url = hello.previewUrl || `http://127.0.0.1:80/`) {
+    const r = await guest(vm, helloPreviewFetchScript(url), { timeout: 30_000 });
+    const out = String(r.stdout || "");
+    const bodyMatch = out.match(
+      /PREVIEW_BODY_BEGIN\n([\s\S]*?)\nPREVIEW_BODY_END/,
+    );
+    return {
+      ok: /PREVIEW_FETCH_OK/.test(out) || r.exitCode === 0,
+      statusLine: out.split("\n").find((l) => /PREVIEW_FETCH_RC=/.test(l)) || "",
+      body: bodyMatch ? bodyMatch[1] : "",
+      raw: out,
+    };
+  }
+
+  async function stop(reason = "stop") {
+    if (stopped) return;
+    stopped = true;
+    life.cpStop(reason);
+    await safePoweroff(vm);
+    fabric?.close();
+    life.cpAbsent(reason);
+  }
+
+  const handle = {
+    vm,
+    state: () => life.cp,
+    life,
+    markers,
+    get kubeconfigPath() {
+      return manifest.kubesolo.kubeconfigPath;
+    },
+    get kubeconfig() {
+      return kubeconfig;
+    },
+    versionBody,
+    lanIp: fabric?.lanIp ?? null,
+    fabricPath: fabric?.path ?? null,
+    get corednsOk() {
+      return corednsOk;
+    },
+    hello,
+    get elapsedMs() {
+      return Math.round(performance.now() - t0);
+    },
+    stop,
+    previewFetch,
+    async probe() {
+      const r = await guest(vm, PROBE_SCRIPT, { timeout: 60_000 });
+      return r.exitCode === 0;
+    },
+  };
+
+  // Publish gateway immediately so BroadcastChannel Load works mid-boot.
+  if (typeof opts.onGatewayReady === "function") {
+    try {
+      opts.onGatewayReady(handle);
+      markers.push("PREVIEW_GATEWAY_ARMED");
+      log("PREVIEW_GATEWAY_ARMED (apiserver Ready; workloads still probing)");
+    } catch (e) {
+      log(`onGatewayReady failed: ${e?.message || e}`);
+    }
+  }
+
   const kc = await guest(vm, KUBECONFIG_CAPTURE_SCRIPT);
-  const kubeconfig = parseKubeconfig(kc.stdout);
+  kubeconfig = parseKubeconfig(kc.stdout);
 
   // Import preloaded images into guest containerd before workload probes.
   if (preloadMounted > 0) {
@@ -307,11 +411,43 @@ echo NETCHECK_DONE
     }
   }
 
+  // Live registry-proxy path: bridge ping + hosts.toml + import live tar + Pod.
+  {
+    const mir = await guest(vm, registryMirrorScript(), { timeout: 60_000 });
+    const mout = String(mir.stdout || "");
+    for (const line of mout.split("\n").filter((l) =>
+      /REGISTRY_|BRIDGE_|CERTS_|WROTE|CONFIG_PATH|FOUND_CFG|CONFIG_PATH_VALUE/.test(l),
+    )) {
+      log(line);
+    }
+    if (/REGISTRY_BRIDGE_PING_OK/.test(mout)) markers.push("REGISTRY_BRIDGE_PING_OK");
+    if (/REGISTRY_MIRROR_END/.test(mout)) markers.push("REGISTRY_MIRROR_OK");
+
+    const pull = await guest(
+      vm,
+      registryPullScript({
+        image: LIVE_PULL_IMAGE,
+        liveTarFile: livePull?.file || "live-busybox.tar",
+      }),
+      { timeout: 300_000 },
+    );
+    const pout = String(pull.stdout || "");
+    for (const line of pout.split("\n").filter((l) =>
+      /REGISTRY_|CTR_PULL|LIVE_PULL|LIVE_POD|LIVE_PHASE|LIVE_REASON|BRIDGE_|IMPORT_LIVE|STREAMING/.test(
+        l,
+      ),
+    )) {
+      log(line);
+    }
+    if (/REGISTRY_PULL_OK/.test(pout)) markers.push("REGISTRY_PULL_OK");
+    else if (/REGISTRY_PULL_FAIL/.test(pout)) markers.push("REGISTRY_PULL_FAIL");
+    if (/LIVE_PULL_POD_RUNNING/.test(pout)) markers.push("LIVE_PULL_POD_RUNNING");
+  }
+
   // M-a: CoreDNS objects (+ optional dig). KubeSolo deploys after kubelet; poll.
   // CoreDNS pods use the same kwnet/fabric host network as the CP guest.
   const corednsTimeoutMs = opts.corednsTimeoutMs ?? 180_000;
   const corednsDeadline = performance.now() + corednsTimeoutMs;
-  let corednsOk = false;
   let corednsAttempt = 0;
   let corednsDetail = "";
   while (performance.now() < corednsDeadline) {
@@ -381,14 +517,6 @@ echo NETCHECK_DONE
   }
 
   // Hello-world Deployment + NodePort (:30080) + stub Ingress object.
-  let hello = {
-    nodePort: 30080,
-    svcOk: false,
-    podRunning: false,
-    httpOk: false,
-    ingressStubOk: false,
-    previewUrl: "http://127.0.0.1:80/",
-  };
   {
     const hw = await guest(vm, HELLO_APPLY_SCRIPT, { timeout: 240_000 });
     const hout = String(hw.stdout || "");
@@ -420,55 +548,16 @@ echo NETCHECK_DONE
     if (pu) hello.previewUrl = pu[1];
   }
 
-  let stopped = false;
-  async function stop(reason = "stop") {
-    if (stopped) return;
-    stopped = true;
-    life.cpStop(reason);
-    await safePoweroff(vm);
-    fabric?.close();
-    life.cpAbsent(reason);
+  // Re-announce after hello markers so preview chips pick up httpOk / URL.
+  if (typeof opts.onGatewayReady === "function") {
+    try {
+      opts.onGatewayReady(handle);
+    } catch {
+      /* ignore */
+    }
   }
 
-  /**
-   * In-guest HTTP GET (preview gateway). Direct browser→NodePort needs
-   * FABRIC_GUEST_TCP_OK; until then preview.html uses this via BroadcastChannel.
-   * @param {string} [url]
-   */
-  async function previewFetch(url = hello.previewUrl || `http://127.0.0.1:80/`) {
-    const r = await guest(vm, helloPreviewFetchScript(url), { timeout: 30_000 });
-    const out = String(r.stdout || "");
-    const bodyMatch = out.match(
-      /PREVIEW_BODY_BEGIN\n([\s\S]*?)\nPREVIEW_BODY_END/,
-    );
-    return {
-      ok: /PREVIEW_FETCH_OK/.test(out) || r.exitCode === 0,
-      statusLine: out.split("\n").find((l) => /PREVIEW_FETCH_RC=/.test(l)) || "",
-      body: bodyMatch ? bodyMatch[1] : "",
-      raw: out,
-    };
-  }
-
-  return {
-    vm,
-    state: () => life.cp,
-    life,
-    markers,
-    kubeconfigPath: manifest.kubesolo.kubeconfigPath,
-    kubeconfig,
-    versionBody,
-    lanIp: fabric?.lanIp ?? null,
-    fabricPath: fabric?.path ?? null,
-    corednsOk,
-    hello,
-    elapsedMs: Math.round(performance.now() - t0),
-    stop,
-    previewFetch,
-    async probe() {
-      const r = await guest(vm, PROBE_SCRIPT, { timeout: 60_000 });
-      return r.exitCode === 0;
-    },
-  };
+  return handle;
 }
 
 async function safePoweroff(vm) {

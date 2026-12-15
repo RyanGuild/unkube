@@ -77,14 +77,31 @@ async function bootCp() {
   try {
     handle = await createCpGuestWeb({
       life,
-      log: (m) => log(`<span class="dim">${m}</span>\n`),
+      log: (m) => {
+        log(`<span class="dim">${m}</span>\n`);
+        if (/REGISTRY_|LIVE_PULL|IMPORT_LIVE|BRIDGE_|CTR_PULL|IMAGE_PRELOAD|PREVIEW_GATEWAY/.test(String(m))) {
+          console.log(String(m));
+        }
+      },
       onOutput: (bytes) => appendText(new TextDecoder().decode(bytes)),
+      // Arm BroadcastChannel gateway as soon as apiserver is Ready (before
+      // image/registry/CoreDNS/hello tail). Fixes false "CP not Ready".
+      onGatewayReady(h) {
+        handle = h;
+        announcePreviewCp();
+        console.log("PREVIEW_GATEWAY_ARMED", {
+          lanIp: h.lanIp,
+          markers: h.markers,
+          httpOk: h.hello?.httpOk,
+        });
+      },
     });
     const marks = handle.markers || [];
     const cdCls = marks.includes("COREDNS_IN_GUEST_OK") ? "ok" : "err";
     const runCls = marks.includes("COREDNS_POD_RUNNING") ? "ok" : "dim";
     const boxCls = marks.includes("CONTAINER_PROBE_OK") ? "ok" : "dim";
     const imgCls = marks.includes("IMAGE_PRELOAD_OK") ? "ok" : "dim";
+    const regCls = marks.includes("REGISTRY_PULL_OK") ? "ok" : "dim";
     const helloCls = marks.includes("HELLO_WORLD_OK") ? "ok" : "dim";
     log(
       `\n<span class="ok">CP_BROWSER_BOOT_OK in ${handle.elapsedMs}ms</span>\n` +
@@ -93,6 +110,7 @@ async function bootCp() {
         `<span class="${cdCls}">coredns=${marks.includes("COREDNS_IN_GUEST_OK") ? "COREDNS_IN_GUEST_OK" : "fail/pending"}</span>\n` +
         `<span class="${runCls}">pod=${marks.includes("COREDNS_POD_RUNNING") ? "COREDNS_POD_RUNNING" : "not-running"}</span>\n` +
         `<span class="${imgCls}">images=${marks.includes("IMAGE_PRELOAD_OK") ? "IMAGE_PRELOAD_OK" : marks.includes("IMAGE_TARS_MOUNTED") ? "mounted" : "missing"}</span>\n` +
+        `<span class="${regCls}">registry=${marks.includes("REGISTRY_PULL_OK") ? "REGISTRY_PULL_OK" : marks.includes("REGISTRY_BRIDGE_PING_OK") ? "bridge" : marks.includes("REGISTRY_PULL_FAIL") ? "fail" : "pending"}</span>\n` +
         `<span class="${boxCls}">containers=${marks.includes("CONTAINER_PROBE_OK") ? "ok" : marks.includes("CONTAINER_PROBE_BLOCKED") ? "blocked" : "?"}</span>\n` +
         `<span class="${helloCls}">hello=${marks.includes("HELLO_WORLD_OK") ? "HELLO_WORLD_OK" : marks.includes("HELLO_NODEPORT_OK") ? "svc" : "pending"}</span>\n` +
         `<span class="dim">markers=${marks.join(",")}</span>\n` +
@@ -243,11 +261,19 @@ previewBc.onmessage = (ev) => {
   if (msg.type !== "preview-fetch" || !msg.id) return;
   void (async () => {
     if (!handle?.previewFetch) {
+      const cp = life.cp;
+      const error =
+        cp === CpState.Booting
+          ? "CP still Booting — wait for PREVIEW_GATEWAY_ARMED (apiserver Ready)"
+          : cp === CpState.Ready
+            ? "CP Ready but gateway lost — hard-refresh CP tab and Boot again (Vite HMR clears handle)"
+            : "CP not Ready — Boot CP first";
       previewBc.postMessage({
         type: "preview-response",
         id: msg.id,
         ok: false,
-        error: "CP not Ready — Boot CP first",
+        error,
+        cpState: cp,
       });
       return;
     }

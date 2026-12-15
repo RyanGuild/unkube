@@ -264,13 +264,9 @@
       console.warn("fabric connect failed (preview gateway still works)", e);
     }
 
-    async function loadHello() {
-      const url = targetEl.value.trim() || "http://127.0.0.1:80/";
+    function fetchOnce(url) {
       const id = crypto.randomUUID();
-      loadBtn.disabled = true;
-      raw.classList.remove("show");
-      frameWrap.classList.remove("empty");
-      const result = await new Promise((resolve, reject) => {
+      return new Promise((resolve, reject) => {
         pending.set(id, { resolve, reject });
         bc.postMessage({ type: "preview-fetch", id, url });
         setTimeout(() => {
@@ -279,14 +275,38 @@
             reject(new Error("timeout waiting for CP gateway — is CP Booted?"));
           }
         }, 20_000);
-      }).finally(() => {
-        loadBtn.disabled = false;
       });
+    }
 
-      if (!result.ok) {
-        raw.textContent = result.error || result.raw || "fetch failed";
+    async function loadHello() {
+      const url = targetEl.value.trim() || "http://127.0.0.1:80/";
+      loadBtn.disabled = true;
+      raw.classList.remove("show");
+      frameWrap.classList.remove("empty");
+      let result;
+      try {
+        // Retry while CP is still Booting / gateway not armed yet.
+        for (let attempt = 1; attempt <= 8; attempt++) {
+          result = await fetchOnce(url);
+          if (result.ok) break;
+          const err = String(result.error || "");
+          const retryable =
+            /still Booting|gateway lost|Boot CP first|PREVIEW_GATEWAY/i.test(err);
+          if (!retryable || attempt === 8) break;
+          helloChip.textContent = `waiting gateway #${attempt}`;
+          helloChip.classList.add("warn");
+          helloChip.classList.remove("ok", "err");
+          await new Promise((r) => setTimeout(r, 1500));
+          bc.postMessage({ type: "preview-hello", ts: Date.now() });
+        }
+      } finally {
+        loadBtn.disabled = false;
+      }
+
+      if (!result?.ok) {
+        raw.textContent = result?.error || result?.raw || "fetch failed";
         raw.classList.add("show");
-        frame.srcdoc = `<pre style="color:#a00">PREVIEW_FETCH_FAIL\n${result.error || ""}</pre>`;
+        frame.srcdoc = `<pre style="color:#a00">PREVIEW_FETCH_FAIL\n${result?.error || ""}</pre>`;
         helloChip.textContent = "fetch fail";
         helloChip.classList.add("err");
         helloChip.classList.remove("ok", "warn");

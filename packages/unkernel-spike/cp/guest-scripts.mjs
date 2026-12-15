@@ -4,6 +4,12 @@
  */
 
 import manifest from "./manifest.json" with { type: "json" };
+import {
+  BRIDGE_REGISTRIES,
+  LIVE_PULL_IMAGE,
+  REGISTRY_BRIDGE_HOST,
+  hostsTomlForRegistry,
+} from "./registry-bridge.js";
 
 const { defaults, kubesolo } = manifest;
 
@@ -724,5 +730,241 @@ fi
 echo "CONTAINERS_PROBE_END"
 exit 0
 `;
+
+/**
+ * Write containerd hosts.toml mirrors so pulls go through fetchRoutes → /v2.
+ * Also best-effort patch config_path so kubelet/CRI picks them up.
+ */
+export function registryMirrorScript({
+  bridgeHost = REGISTRY_BRIDGE_HOST,
+  registries = BRIDGE_REGISTRIES,
+} = {}) {
+  const files = registries
+    .map(
+      (reg) => `
+mkdir -p "$CERTS_D/${reg}"
+cat >"$CERTS_D/${reg}/hosts.toml" <<'TOML'
+${hostsTomlForRegistry(reg).trimEnd()}
+TOML
+echo "WROTE $CERTS_D/${reg}/hosts.toml"
+`,
+    )
+    .join("\n");
+
+  return `set +e
+echo "REGISTRY_MIRROR_BEGIN"
+BRIDGE_HOST="${bridgeHost}"
+# fetchRoutes assigns the first route name 198.51.100.1 (unkernel ROUTE_BASE+1).
+# Pin /etc/hosts so guest curl/wget resolve even when stub Wisp DNS fails.
+BRIDGE_IP=198.51.100.1
+grep -q "[[:space:]]$BRIDGE_HOST" /etc/hosts 2>/dev/null \\
+  || echo "$BRIDGE_IP $BRIDGE_HOST" >>/etc/hosts
+echo "BRIDGE_HOSTS=$(grep "$BRIDGE_HOST" /etc/hosts 2>/dev/null | head -1)"
+CERTS_D=""
+for d in \\
+  /etc/containerd/certs.d \\
+  /var/lib/kubesolo/containerd/certs.d \\
+  /var/lib/kubesolo/certs.d \\
+  /etc/kubesolo/certs.d
+do
+  mkdir -p "$d" 2>/dev/null && CERTS_D="$d" && break
+done
+[ -n "$CERTS_D" ] || { CERTS_D=/etc/containerd/certs.d; mkdir -p "$CERTS_D"; }
+echo "CERTS_D=$CERTS_D"
+echo "BRIDGE_HOST=$BRIDGE_HOST"
+# Quick HTTP ping via bridge (fetchRoutes → same-origin /v2). Prefer IP URL too.
+wget -q -T 8 -O /tmp/reg-ping.json "http://$BRIDGE_HOST/v2/" 2>/tmp/reg-ping.err \\
+  || (command -v curl >/dev/null && curl -sS -m 8 "http://$BRIDGE_HOST/v2/" >/tmp/reg-ping.json 2>/tmp/reg-ping.err) \\
+  || (/mnt/host/curl -sS -m 8 "http://$BRIDGE_HOST/v2/" >/tmp/reg-ping.json 2>/tmp/reg-ping.err) \\
+  || (/mnt/host/curl -sS -m 8 -H "Host: $BRIDGE_HOST" "http://$BRIDGE_IP/v2/" >/tmp/reg-ping.json 2>/tmp/reg-ping.err)
+echo "BRIDGE_PING_BODY=$(tr '\\n' ' ' </tmp/reg-ping.json 2>/dev/null | head -c 200)"
+echo "BRIDGE_PING_ERR=$(tr '\\n' ' ' </tmp/reg-ping.err 2>/dev/null | head -c 200)"
+grep -q 'unkube-registry-proxy' /tmp/reg-ping.json 2>/dev/null && echo "REGISTRY_BRIDGE_PING_OK" || echo "REGISTRY_BRIDGE_PING_FAIL"
+${files}
+# Best-effort: sync hosts.toml into whatever config_path KubeSolo already set.
+for cfg in \\
+  /var/lib/kubesolo/containerd/config.toml \\
+  /etc/containerd/config.toml \\
+  /var/lib/kubesolo/config.toml
+do
+  if [ -f "$cfg" ]; then
+    echo "FOUND_CFG=$cfg"
+    # Extract config_path = "…"
+    CFG_PATH=$(sed -n 's/.*config_path[[:space:]]*=[[:space:]]*"\\([^"]*\\)".*/\\1/p' "$cfg" | head -1)
+    echo "CONFIG_PATH_VALUE=\${CFG_PATH:-unset}"
+    if [ -n "$CFG_PATH" ] && [ "$CFG_PATH" != "$CERTS_D" ]; then
+      echo "SYNC_HOSTS_TO=$CFG_PATH"
+      for reg in ${registries.join(" ")}; do
+        mkdir -p "$CFG_PATH/$reg"
+        cp -f "$CERTS_D/$reg/hosts.toml" "$CFG_PATH/$reg/hosts.toml" 2>/dev/null || true
+      done
+    elif [ -z "$CFG_PATH" ]; then
+      printf '\\n[plugins."io.containerd.grpc.v1.cri".registry]\\n  config_path = "%s"\\n' "$CERTS_D" >>"$cfg"
+      echo "APPENDED_CONFIG_PATH=$CERTS_D via $cfg"
+    else
+      echo "CONFIG_PATH_MATCHES_CERTS_D"
+    fi
+    # containerd 2.x CRI images plugin key (also sync if present)
+    grep -n 'config_path\\|certs.d\\|registry' "$cfg" 2>/dev/null | head -15 | sed 's/^/CFG_LINE=/'
+  fi
+done
+mkdir -p /etc/containerd/certs.d
+ls -la "$CERTS_D" 2>/dev/null | head -20
+echo "REGISTRY_MIRROR_END"
+exit 0
+`;
+}
+
+/**
+ * Import the host live-proxy OCI tar (Streaming-free) and Run a Pod.
+ * Also documents that `ctr images pull` hits KubeSolo's missing Streaming RPC.
+ */
+export function registryPullScript({
+  bridgeHost = REGISTRY_BRIDGE_HOST,
+  image = LIVE_PULL_IMAGE,
+  liveTarFile = "live-busybox.tar",
+} = {}) {
+  const ref = image.ref;
+  const platform = image.platform || "linux/arm64";
+  const podName = image.podName || "unkube-live-busybox";
+
+  return `set +e
+${K8S_API_HELPER}
+echo "REGISTRY_PULL_BEGIN"
+BRIDGE_HOST="${bridgeHost}"
+IMAGE_REF="${ref}"
+PLATFORM="${platform}"
+POD_NAME="${podName}"
+LIVE_TAR="/mnt/host/images/${liveTarFile}"
+CERTS_D=/etc/containerd/certs.d
+[ -d /var/lib/kubesolo/containerd/certs.d ] && CERTS_D=/var/lib/kubesolo/containerd/certs.d
+echo "IMAGE_REF=$IMAGE_REF"
+echo "LIVE_TAR=$LIVE_TAR"
+echo "CERTS_D=$CERTS_D"
+
+CTR_BIN=""
+for c in /mnt/host/ctr /usr/local/bin/ctr ctr; do
+  if [ -x "$c" ]; then CTR_BIN="$c"; break; fi
+done
+echo "CTR_BIN=\${CTR_BIN:-none}"
+CTR_SOCK=""
+for s in \\
+  /run/kubesolo/containerd/containerd.sock \\
+  /var/lib/kubesolo/containerd/containerd.sock \\
+  /run/containerd/containerd.sock \\
+  /var/run/containerd/containerd.sock
+do
+  if [ -S "$s" ]; then CTR_SOCK="$s"; break; fi
+done
+echo "CTR_SOCK=\${CTR_SOCK:-none}"
+
+# Prove guest → fetchRoutes → isomorphic /v2 still answers.
+wget -q -T 8 -O /tmp/reg-ping2.json "http://$BRIDGE_HOST/v2/" 2>/dev/null \\
+  || (/mnt/host/curl -sS -m 8 "http://$BRIDGE_HOST/v2/" >/tmp/reg-ping2.json 2>/dev/null) || true
+grep -q 'unkube-registry-proxy' /tmp/reg-ping2.json 2>/dev/null && echo "REGISTRY_BRIDGE_PING_OK" || echo "REGISTRY_BRIDGE_PING_FAIL"
+# Blob path smoke (digest verify on Worker when path includes sha256:).
+wget -q -T 15 -O /tmp/reg-blob.hdr "http://$BRIDGE_HOST/v2/docker.io/library/busybox/manifests/1.36.1" 2>/tmp/reg-blob.err \\
+  || (/mnt/host/curl -sS -m 15 "http://$BRIDGE_HOST/v2/docker.io/library/busybox/manifests/1.36.1" >/tmp/reg-blob.hdr 2>/tmp/reg-blob.err) || true
+echo "BRIDGE_MANIFEST_BYTES=$(wc -c </tmp/reg-blob.hdr 2>/dev/null)"
+[ -s /tmp/reg-blob.hdr ] && echo "REGISTRY_BRIDGE_MANIFEST_OK" || echo "REGISTRY_BRIDGE_MANIFEST_FAIL"
+
+PULL_OK=0
+if [ -n "$CTR_BIN" ] && [ -n "$CTR_SOCK" ]; then
+  CTR_ARGS="-n k8s.io --address $CTR_SOCK"
+  # Document Streaming gap (expected fail on KubeSolo).
+  echo "CTR_PULL_STREAMING_PROBE"
+  "$CTR_BIN" $CTR_ARGS images pull --hosts-dir "$CERTS_D" --platform "$PLATFORM" "$IMAGE_REF" \\
+    >/tmp/ctr-pull.out 2>/tmp/ctr-pull.err
+  echo "CTR_PULL_RC=$?"
+  echo "CTR_PULL_ERR=$(tr '\\n' ' ' </tmp/ctr-pull.err 2>/dev/null | head -c 400)"
+  grep -qi 'Streaming' /tmp/ctr-pull.err 2>/dev/null && echo "CTR_PULL_STREAMING_MISSING"
+
+  # Working path: host fetched OCI tar via /v2 → import --local (same as preload).
+  if [ -f "$LIVE_TAR" ]; then
+    echo "IMPORT_LIVE_BEGIN"
+    IMG_DIR=/var/lib/kubesolo/unkube-images
+    mkdir -p "$IMG_DIR"
+    cp -f "$LIVE_TAR" "$IMG_DIR/${liveTarFile}" 2>/tmp/live-cp.err
+    LOCAL="$IMG_DIR/${liveTarFile}"
+    "$CTR_BIN" $CTR_ARGS images import --local --platform "$PLATFORM" "$LOCAL" \\
+      >/tmp/live-import.out 2>/tmp/live-import.err
+    IRC=$?
+    echo "IMPORT_LIVE_RC=$IRC"
+    echo "IMPORT_LIVE_OUT=$(tr '\\n' ' ' </tmp/live-import.out 2>/dev/null | head -c 400)"
+    echo "IMPORT_LIVE_ERR=$(tr '\\n' ' ' </tmp/live-import.err 2>/dev/null | head -c 400)"
+    if [ "$IRC" -ne 0 ]; then
+      "$CTR_BIN" $CTR_ARGS images import --local --no-unpack "$LOCAL" \\
+        >/tmp/live-import2.out 2>/tmp/live-import2.err
+      IRC2=$?
+      echo "IMPORT_LIVE_NOUNPACK_RC=$IRC2"
+      [ "$IRC2" -eq 0 ] && IRC=0
+    fi
+    if [ "$IRC" -eq 0 ]; then
+      PULL_OK=1
+      echo "REGISTRY_PULL_OK"
+    else
+      echo "REGISTRY_PULL_FAIL import"
+    fi
+    rm -f "$LOCAL"
+  else
+    echo "LIVE_TAR_MISSING $LIVE_TAR"
+    # Already imported during IMAGE_IMPORT? Check store.
+    if "$CTR_BIN" $CTR_ARGS images ls 2>/dev/null | grep -qi 'busybox'; then
+      PULL_OK=1
+      echo "REGISTRY_PULL_OK already-present"
+    else
+      echo "REGISTRY_PULL_FAIL no-live-tar"
+    fi
+  fi
+  "$CTR_BIN" $CTR_ARGS images ls 2>/dev/null | grep -i busybox | head -5 || true
+else
+  echo "CTR_MISSING_FOR_PULL"
+  echo "REGISTRY_PULL_FAIL"
+fi
+
+# Pod from the live-pulled image (not artifacts/ preload).
+k8s_prep || echo "K8S_PREP_FAIL"
+echo "LIVE_POD_PULL_POLICY=IfNotPresent"
+cat >/tmp/live-pull-pod.json <<POD
+{"apiVersion":"v1","kind":"Pod","metadata":{"name":"$POD_NAME","namespace":"default","labels":{"app":"unkube-live-pull"}},"spec":{"nodeName":"unkube-cp","hostNetwork":true,"dnsPolicy":"ClusterFirstWithHostNet","restartPolicy":"Always","containers":[{"name":"box","image":"$IMAGE_REF","imagePullPolicy":"IfNotPresent","command":["sleep","3600"]}]}}
+POD
+if [ -n "\${ADMIN_CRT:-}" ] && [ -f "$ADMIN_CRT" ] && [ "$PULL_OK" -eq 1 ]; then
+  RCURL=""
+  for c in /mnt/host/curl /usr/local/bin/curl curl; do
+    if [ -x "$c" ] && "$c" --version 2>/dev/null | head -1 | grep -qi '^curl'; then RCURL="$c"; break; fi
+  done
+  if [ -n "$RCURL" ]; then
+    "$RCURL" -ksS -m 8 --cert "$ADMIN_CRT" --key "$ADMIN_KEY" -X DELETE \\
+      "https://127.0.0.1:6443/api/v1/namespaces/default/pods/$POD_NAME" >/dev/null 2>&1 || true
+    sleep 2
+  fi
+  k8s_post_json /api/v1/namespaces/default/pods /tmp/live-pull-pod.json /tmp/live-pod.out /tmp/live-pod.err
+  echo "LIVE_POD_POST=$?"
+  echo "LIVE_POD_BODY=$(tr '\\n' ' ' </tmp/live-pod.out 2>/dev/null | head -c 400)"
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24; do
+    k8s_get /api/v1/namespaces/default/pods/$POD_NAME /tmp/live-status.json /tmp/live-status.err
+    # apiserver JSON spaces after ':' — do not require tight "phase":"Running"
+    if grep -qE '"phase"[[:space:]]*:[[:space:]]*"Running"' /tmp/live-status.json 2>/dev/null; then
+      echo "LIVE_PULL_POD_RUNNING"
+      break
+    fi
+    echo "LIVE_PULL_WAIT#$i"
+    grep -oE '"phase"[[:space:]]*:[[:space:]]*"[^"]+"' /tmp/live-status.json 2>/dev/null | head -1 | sed 's/^/LIVE_PHASE=/'
+    grep -oE '"reason"[[:space:]]*:[[:space:]]*"[^"]+"' /tmp/live-status.json 2>/dev/null | head -3 | sed 's/^/LIVE_REASON=/'
+    sleep 5
+  done
+  grep -qE '"phase"[[:space:]]*:[[:space:]]*"Running"' /tmp/live-status.json 2>/dev/null || echo "LIVE_PULL_POD_NOT_RUNNING"
+  echo "LIVE_STATUS_SNIP=$(tr '\\n' ' ' </tmp/live-status.json 2>/dev/null | head -c 800)"
+elif [ "$PULL_OK" -ne 1 ]; then
+  echo "LIVE_POD_SKIP pull-failed"
+else
+  echo "LIVE_POD_SKIP no admin cert"
+fi
+
+[ "$PULL_OK" -eq 1 ] && echo "REGISTRY_PULL_OK_CONFIRMED"
+echo "REGISTRY_PULL_END"
+exit 0
+`;
+}
 
 export { manifest };
