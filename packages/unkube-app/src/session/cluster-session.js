@@ -56,11 +56,19 @@ export function createClusterSession(opts = {}) {
   const nodes = new Map();
   /** @type {{ ok: boolean, problems?: string[] } | null} */ let support = null;
 
+  /** @type {{ id: string, name: string, flavor: "kubesolo" | "k3s", createdAt: number }[]} */
+  let clusters = [];
+  /** @type {string | null} */ let activeClusterId = null;
+
   const life = createLifecycle({
     onChange() {
       notify();
     },
   });
+
+  function activeCluster() {
+    return clusters.find((c) => c.id === activeClusterId) || null;
+  }
 
   function snapshot() {
     return {
@@ -88,6 +96,9 @@ export function createClusterSession(opts = {}) {
       support,
       navGeneration,
       sessionId: sessionId,
+      clusters: clusters.map((c) => ({ ...c })),
+      activeClusterId,
+      activeCluster: activeCluster() ? { ...activeCluster() } : null,
     };
   }
 
@@ -140,6 +151,35 @@ export function createClusterSession(opts = {}) {
     },
     snapshot,
 
+    /**
+     * Register a named cluster (KubeSolo or k3s). Does not boot kernels —
+     * Boot CP / Play still required. Soft-nav never clears this registry.
+     */
+    createCluster({ name, flavor = "kubesolo" } = {}) {
+      const trimmed = String(name || "").trim() || "local";
+      const fl = flavor === "k3s" ? "k3s" : "kubesolo";
+      const id = `cluster-${crypto.randomUUID().slice(0, 8)}`;
+      const entry = {
+        id,
+        name: trimmed,
+        flavor: fl,
+        createdAt: Date.now(),
+      };
+      clusters = [...clusters, entry];
+      activeClusterId = id;
+      notify();
+      return entry;
+    },
+
+    selectCluster(id) {
+      if (!clusters.some((c) => c.id === id)) {
+        throw new Error(`unknown cluster ${id}`);
+      }
+      activeClusterId = id;
+      notify();
+      return activeCluster();
+    },
+
     async initSupport() {
       const checkSupport = await loadCheckSupport();
       support = await checkSupport();
@@ -151,8 +191,23 @@ export function createClusterSession(opts = {}) {
       if (cp || life.cp === CpState.Booting || life.cp === CpState.Ready) {
         return cp;
       }
+      const cluster = activeCluster();
+      if (!cluster) {
+        throw new Error("Create a cluster first (top bar → New cluster)");
+      }
+      if (cluster.flavor === "k3s") {
+        appendCp(
+          "ERR k3s gated — create a KubeSolo cluster until apiserver-build M4",
+        );
+        notify();
+        throw new Error(
+          "k3s not available yet — create a KubeSolo cluster to boot",
+        );
+      }
       cpLog.length = 0;
-      appendCp("Booting CP guest (Alpine + KubeSolo)…");
+      appendCp(
+        `Booting CP guest (Alpine + KubeSolo) for cluster “${cluster.name}”…`,
+      );
       try {
         const createCpGuestWeb = await loadCpGuest();
         cp = await createCpGuestWeb({

@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onCleanup, Show } from "solid-js";
-import { useSearchParams } from "@solidjs/router";
+import { Navigate, useSearchParams } from "@solidjs/router";
 import { useClusterSession } from "../session/ClusterSessionContext";
 import {
   extractPreviewBody,
@@ -55,7 +55,10 @@ export default function PreviewPanel() {
   }
 
   return (
-    <>
+    <Show
+      when={snap().activeCluster}
+      fallback={<Navigate href="/clusters/new" />}
+    >
       <header class="page-head">
         <h1>Preview</h1>
         <p class="lead">
@@ -92,6 +95,6 @@ export default function PreviewPanel() {
           src={frameUrl()}
         />
       </Show>
-    </>
+    </Show>
   );
 }

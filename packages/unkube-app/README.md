@@ -16,17 +16,20 @@ npm run dev
 ```
 
 Open **http://127.0.0.1:5177/** (hard-refresh if you previously had the spike
-Vite on this port). COOP/COEP. Routes are hash-based:
+Vite on this port). COOP/COEP. Flow: **New cluster** (KubeSolo / k3s) from the
+top bar → left menu lists that cluster’s resources. Logs live in the bottom
+drawer only — use **Open logs** on a node (no above-the-fold console duplicate).
 
 | Path | Panel |
 | --- | --- |
-| `/#/` | Cluster overview + Play/Stop |
+| `/#/clusters/new` | Create cluster (KubeSolo or k3s) |
+| `/#/` | Active cluster overview + Play/Stop |
 | `/#/nodes` | Nodes listing (CP + workers) |
-| `/#/nodes/worker-1` | Node console |
+| `/#/nodes/worker-1` | Node controls (logs via drawer) |
 | `/#/pods` | Pods (hello) |
 | `/#/services` | Services / NodePorts + preview links |
 | `/#/ingresses` | Ingresses + preview links |
-| `/#/cp` | CP console |
+| `/#/cp` | CP controls |
 | `/#/preview` | In-process preview gateway |
 
 Legacy spike URLs (`/cp.html`, `/preview.html`, `/worker-stub.html`) 302 into

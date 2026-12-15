@@ -1,4 +1,4 @@
-import { A } from "@solidjs/router";
+import { A, Navigate } from "@solidjs/router";
 import { For, Show } from "solid-js";
 import { useClusterSession } from "../session/ClusterSessionContext";
 import { StatusChip } from "../components/StatusChip";
@@ -24,7 +24,10 @@ export default function ServicesPanel() {
   };
 
   return (
-    <>
+    <Show
+      when={snap().activeCluster}
+      fallback={<Navigate href="/clusters/new" />}
+    >
       <header class="page-head">
         <h1>Services · NodePorts</h1>
         <p class="lead">
@@ -77,6 +80,6 @@ export default function ServicesPanel() {
           </For>
         </div>
       </Show>
-    </>
+    </Show>
   );
 }

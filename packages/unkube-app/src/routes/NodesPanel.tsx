@@ -1,13 +1,16 @@
-import { A } from "@solidjs/router";
-import { For } from "solid-js";
+import { A, Navigate } from "@solidjs/router";
+import { For, Show } from "solid-js";
 import { useClusterSession } from "../session/ClusterSessionContext";
+import { useLogsUi } from "../components/LogsUiContext";
 import { StatusChip } from "../components/StatusChip";
 
 export default function NodesPanel() {
   const { session, snap } = useClusterSession();
+  const logsUi = useLogsUi();
   const NodeState = session.NodeState;
   const CpState = session.CpState;
   const cpReady = () => snap().cpState === CpState.Ready;
+  const cluster = () => snap().activeCluster;
 
   const rows = () => {
     const list: {
@@ -17,14 +20,16 @@ export default function NodesPanel() {
       lan: string | null;
       href: string;
       playable: boolean;
+      logStream: string;
     }[] = [
       {
         name: "unkube-cp",
-        role: "control-plane · KubeSolo",
+        role: `control-plane · ${cluster()?.flavor || "kubesolo"}`,
         state: snap().cpState,
         lan: snap().cpLanIp,
         href: "/cp",
         playable: false,
+        logStream: "cp",
       },
     ];
     for (const name of session.DEFAULT_NODES) {
@@ -36,18 +41,19 @@ export default function NodesPanel() {
         lan: info?.lanIp ?? null,
         href: `/nodes/${name}`,
         playable: true,
+        logStream: name,
       });
     }
     return list;
   };
 
   return (
-    <>
+    <Show when={cluster()} fallback={<Navigate href="/clusters/new" />}>
       <header class="page-head">
         <h1>Nodes</h1>
         <p class="lead">
-          CP guest plus worker kernels. Play spawns a Dedicated Worker; Stop
-          tears it down without touching other guests.
+          CP guest plus worker kernels. Open logs focuses the bottom drawer —
+          consoles are not duplicated above the fold.
         </p>
       </header>
 
@@ -97,12 +103,18 @@ export default function NodesPanel() {
                     </button>
                   </>
                 ) : null}
+                <button
+                  type="button"
+                  onClick={() => logsUi.openLogs(row.logStream)}
+                >
+                  Open logs
+                </button>
                 <A href={row.href}>Open</A>
               </div>
             </div>
           )}
         </For>
       </div>
-    </>
+    </Show>
   );
 }

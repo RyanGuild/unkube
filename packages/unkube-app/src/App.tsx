@@ -1,7 +1,9 @@
 import { HashRouter, Route } from "@solidjs/router";
 import { ClusterSessionProvider } from "./session/ClusterSessionContext";
+import { LogsUiProvider } from "./components/LogsUiContext";
 import { Layout } from "./components/Layout";
 import ClusterOverview from "./routes/ClusterOverview";
+import NewCluster from "./routes/NewCluster";
 import CpPanel from "./routes/CpPanel";
 import NodePanel from "./routes/NodePanel";
 import NodesPanel from "./routes/NodesPanel";
@@ -13,7 +15,9 @@ import PreviewPanel from "./routes/PreviewPanel";
 function Shell(props: { children: any }) {
   return (
     <ClusterSessionProvider>
-      <Layout>{props.children}</Layout>
+      <LogsUiProvider>
+        <Layout>{props.children}</Layout>
+      </LogsUiProvider>
     </ClusterSessionProvider>
   );
 }
@@ -24,6 +28,7 @@ export default function App() {
     <HashRouter root={Shell}>
       <Route path="/" component={ClusterOverview} />
       <Route path="/cluster" component={ClusterOverview} />
+      <Route path="/clusters/new" component={NewCluster} />
       <Route path="/nodes" component={NodesPanel} />
       <Route path="/nodes/:id" component={NodePanel} />
       <Route path="/pods" component={PodsPanel} />

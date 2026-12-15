@@ -1,28 +1,26 @@
-import { createEffect, createSignal, For, on, Show } from "solid-js";
+import { createEffect, For, on, Show } from "solid-js";
 import { useClusterSession } from "../session/ClusterSessionContext";
-
-type StreamKey = "cp" | string;
+import { useLogsUi } from "./LogsUiContext";
 
 export function LogsTray() {
   const { session, snap } = useClusterSession();
-  const [open, setOpen] = createSignal(true);
-  const [stream, setStream] = createSignal<StreamKey>("cp");
+  const logsUi = useLogsUi();
   let el: HTMLPreElement | undefined;
+  let root: HTMLElement | undefined;
 
   const streams = () => {
-    const keys: { id: StreamKey; label: string }[] = [
+    const keys: { id: string; label: string }[] = [
       { id: "cp", label: "cp" },
     ];
     for (const name of session.DEFAULT_NODES) {
       keys.push({ id: name, label: name });
     }
-    // Pod stream is mirrored from CP guest output for hello until kubelet logs land.
     keys.push({ id: "pod:hello", label: "pod/hello" });
     return keys;
   };
 
   const lines = () => {
-    const id = stream();
+    const id = logsUi.stream();
     if (id === "cp" || id === "pod:hello") return snap().cpLog || [];
     return snap().nodeLogs?.[id] || [];
   };
@@ -31,13 +29,33 @@ export function LogsTray() {
     on(
       () => lines().length,
       () => {
-        if (el && open()) el.scrollTop = el.scrollHeight;
+        if (el && logsUi.open()) el.scrollTop = el.scrollHeight;
+      },
+    ),
+  );
+
+  // Draw focus when Open logs is clicked from a node row.
+  createEffect(
+    on(
+      () => logsUi.focusToken(),
+      () => {
+        if (!logsUi.open()) return;
+        root?.classList.remove("logs-tray-focus");
+        // reflow so the animation can replay
+        void root?.offsetWidth;
+        root?.classList.add("logs-tray-focus");
+        el?.focus({ preventScroll: false });
+        if (el) el.scrollTop = el.scrollHeight;
       },
     ),
   );
 
   return (
-    <aside class={`logs-tray ${open() ? "open" : "closed"}`} aria-label="Logs">
+    <aside
+      class={`logs-tray ${logsUi.open() ? "open" : "closed"}`}
+      aria-label="Logs"
+      ref={root}
+    >
       <header class="logs-tray-bar">
         <div class="logs-tray-tabs" role="tablist">
           <For each={streams()}>
@@ -45,11 +63,11 @@ export function LogsTray() {
               <button
                 type="button"
                 role="tab"
-                aria-selected={stream() === s.id}
-                class={stream() === s.id ? "active" : undefined}
+                aria-selected={logsUi.stream() === s.id}
+                class={logsUi.stream() === s.id ? "active" : undefined}
                 onClick={() => {
-                  setStream(s.id);
-                  setOpen(true);
+                  logsUi.setStream(s.id);
+                  logsUi.setOpen(true);
                 }}
               >
                 {s.label}
@@ -60,14 +78,14 @@ export function LogsTray() {
         <button
           type="button"
           class="logs-tray-toggle"
-          aria-expanded={open()}
-          onClick={() => setOpen((v) => !v)}
+          aria-expanded={logsUi.open()}
+          onClick={() => logsUi.setOpen(!logsUi.open())}
         >
-          {open() ? "Collapse" : "Logs"}
+          {logsUi.open() ? "Collapse" : "Logs"}
         </button>
       </header>
-      <Show when={open()}>
-        <pre class="logs-tray-body" ref={el}>
+      <Show when={logsUi.open()}>
+        <pre class="logs-tray-body" ref={el} tabindex="-1">
           <For each={lines()} fallback={<span class="dim">No output yet</span>}>
             {(line) => {
               const cls = /ERR|fail|error/i.test(line)

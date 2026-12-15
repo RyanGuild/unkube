@@ -1,4 +1,4 @@
-import { A } from "@solidjs/router";
+import { A, Navigate } from "@solidjs/router";
 import { For, Show } from "solid-js";
 import { useClusterSession } from "../session/ClusterSessionContext";
 import { StatusChip } from "../components/StatusChip";
@@ -23,7 +23,10 @@ export default function PodsPanel() {
   };
 
   return (
-    <>
+    <Show
+      when={snap().activeCluster}
+      fallback={<Navigate href="/clusters/new" />}
+    >
       <header class="page-head">
         <h1>Pods</h1>
         <p class="lead">
@@ -36,8 +39,8 @@ export default function PodsPanel() {
         when={pods().length}
         fallback={
           <div class="resource-empty">
-            No pods yet — Boot CP and wait for hello markers. Logs stream in the
-            tray below.
+            No pods yet — Boot CP and wait for hello markers. Use Open logs on
+            the CP/node rows for streams.
           </div>
         }
       >
@@ -78,6 +81,6 @@ export default function PodsPanel() {
           </For>
         </div>
       </Show>
-    </>
+    </Show>
   );
 }
