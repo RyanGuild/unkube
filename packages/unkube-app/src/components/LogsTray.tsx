@@ -2,6 +2,17 @@ import { createEffect, For, on, Show } from "solid-js";
 import { useClusterSession } from "../session/ClusterSessionContext";
 import { useLogsUi } from "./LogsUiContext";
 
+function parsePodStream(id: string): { namespace: string; name: string } | null {
+  if (!id.startsWith("pod:")) return null;
+  const rest = id.slice(4);
+  if (!rest) return null;
+  if (rest.includes("/")) {
+    const [namespace, name] = rest.split("/");
+    return { namespace, name };
+  }
+  return { namespace: "default", name: rest };
+}
+
 export function LogsTray() {
   const { session, snap } = useClusterSession();
   const logsUi = useLogsUi();
@@ -21,9 +32,28 @@ export function LogsTray() {
 
   const lines = () => {
     const id = logsUi.stream();
-    if (id === "cp" || id === "pod:hello") return snap().cpLog || [];
+    if (id === "cp") return snap().cpLog || [];
+    const pod = parsePodStream(id);
+    if (pod) {
+      const key = `${pod.namespace}/${pod.name}`;
+      return snap().podLogs?.[key] || [];
+    }
     return snap().nodeLogs?.[id] || [];
   };
+
+  createEffect(
+    on(
+      () => [logsUi.open(), logsUi.stream(), logsUi.focusToken()] as const,
+      ([open, stream]) => {
+        if (!open) return;
+        const pod = parsePodStream(stream);
+        if (!pod) return;
+        void session.fetchPodLogs(pod).catch(() => {
+          /* status lines already written into podLogs */
+        });
+      },
+    ),
+  );
 
   createEffect(
     on(
@@ -34,14 +64,12 @@ export function LogsTray() {
     ),
   );
 
-  // Draw focus when Open logs is clicked from a node row.
   createEffect(
     on(
       () => logsUi.focusToken(),
       () => {
         if (!logsUi.open()) return;
         root?.classList.remove("logs-tray-focus");
-        // reflow so the animation can replay
         void root?.offsetWidth;
         root?.classList.add("logs-tray-focus");
         el?.focus({ preventScroll: false });
@@ -75,6 +103,18 @@ export function LogsTray() {
             )}
           </For>
         </div>
+        <Show when={parsePodStream(logsUi.stream())}>
+          <button
+            type="button"
+            class="logs-tray-toggle"
+            onClick={() => {
+              const pod = parsePodStream(logsUi.stream());
+              if (pod) void session.fetchPodLogs(pod).catch(() => {});
+            }}
+          >
+            Refresh
+          </button>
+        </Show>
         <button
           type="button"
           class="logs-tray-toggle"
@@ -88,9 +128,9 @@ export function LogsTray() {
         <pre class="logs-tray-body" ref={el} tabindex="-1">
           <For each={lines()} fallback={<span class="dim">No output yet</span>}>
             {(line) => {
-              const cls = /ERR|fail|error/i.test(line)
+              const cls = /ERR|fail|error|EMPTY|MISS/i.test(line)
                 ? "err"
-                : /_OK|Ready|ARMED/i.test(line)
+                : /_OK|Ready|ARMED|POD_LOGS_OK/i.test(line)
                   ? "ok"
                   : "dim";
               return (

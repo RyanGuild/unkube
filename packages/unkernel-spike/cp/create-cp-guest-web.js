@@ -26,6 +26,7 @@ import {
   IMAGE_IMPORT_SCRIPT,
   HELLO_APPLY_SCRIPT,
   helloPreviewFetchScript,
+  podLogsFetchScript,
   registryMirrorScript,
   registryPullScript,
   manifest,
@@ -346,6 +347,23 @@ echo NETCHECK_DONE
     };
   }
 
+  /** kubectl logs equivalent via apiserver (with ctr/file fallback). */
+  async function podLogsFetch(opts = {}) {
+    const r = await guest(vm, podLogsFetchScript(opts), { timeout: 30_000 });
+    const out = String(r.stdout || "");
+    const bodyMatch = out.match(
+      /POD_LOGS_BODY_BEGIN\r?\n([\s\S]*?)\r?\nPOD_LOGS_BODY_END/,
+    );
+    return {
+      ok: /POD_LOGS_OK/.test(out),
+      statusLine:
+        out.split(/\r?\n/).find((l) => /POD_LOGS_(OK|EMPTY|API_MISS|FAIL)/.test(l)) ||
+        "",
+      body: bodyMatch ? bodyMatch[1] : "",
+      raw: out,
+    };
+  }
+
   async function stop(reason = "stop") {
     if (stopped) return;
     stopped = true;
@@ -378,6 +396,7 @@ echo NETCHECK_DONE
     },
     stop,
     previewFetch,
+    podLogsFetch,
     async probe() {
       const r = await guest(vm, PROBE_SCRIPT, { timeout: 60_000 });
       return r.exitCode === 0;

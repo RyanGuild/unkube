@@ -49,6 +49,9 @@ export function createClusterSession(opts = {}) {
   /** @type {Map<string, string[]>} */
   const nodeLogs = new Map();
   for (const n of DEFAULT_NODES) nodeLogs.set(n, []);
+  /** @type {Map<string, string[]>} key = `${ns}/${name}` */
+  const podLogs = new Map();
+  podLogs.set("default/hello", []);
 
   /** @type {number} */ let navGeneration = 0;
   /** @type {any} */ let cp = null;
@@ -92,6 +95,9 @@ export function createClusterSession(opts = {}) {
       cpLog: cpLog.slice(),
       nodeLogs: Object.fromEntries(
         [...nodeLogs.entries()].map(([k, v]) => [k, v.slice()]),
+      ),
+      podLogs: Object.fromEntries(
+        [...podLogs.entries()].map(([k, v]) => [k, v.slice()]),
       ),
       support,
       navGeneration,
@@ -327,6 +333,39 @@ export function createClusterSession(opts = {}) {
         );
       }
       return cp.previewFetch(url);
+    },
+
+    /**
+     * Fetch real pod logs via CP guest (apiserver /log, not CP dmesg).
+     * @param {{ namespace?: string, name?: string, container?: string }} [opts]
+     */
+    async fetchPodLogs(opts = {}) {
+      const namespace = opts.namespace || "default";
+      const name = opts.name || "hello";
+      const key = `${namespace}/${name}`;
+      if (!cp?.podLogsFetch) {
+        const state = life.cp;
+        const msg =
+          state === CpState.Booting
+            ? "CP still Booting — wait for PREVIEW_GATEWAY_ARMED"
+            : "CP not Ready — Boot CP first";
+        podLogs.set(key, [msg]);
+        notify();
+        throw new Error(msg);
+      }
+      const result = await cp.podLogsFetch({
+        namespace,
+        name,
+        container: opts.container || "web",
+        tailLines: opts.tailLines || 200,
+      });
+      const text = String(result.body || "").replace(/\r\n/g, "\n");
+      const lines = text.length ? text.split("\n") : [];
+      if (result.statusLine) lines.unshift(result.statusLine);
+      if (!lines.length) lines.push("(empty pod log body)");
+      podLogs.set(key, lines);
+      notify();
+      return result;
     },
 
     getCpHandle() {

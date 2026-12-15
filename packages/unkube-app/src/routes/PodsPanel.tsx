@@ -1,10 +1,12 @@
 import { A, Navigate } from "@solidjs/router";
 import { For, Show } from "solid-js";
 import { useClusterSession } from "../session/ClusterSessionContext";
+import { useLogsUi } from "../components/LogsUiContext";
 import { StatusChip } from "../components/StatusChip";
 
 export default function PodsPanel() {
   const { snap } = useClusterSession();
+  const logsUi = useLogsUi();
   const hello = () => snap().hello;
 
   const pods = () => {
@@ -72,6 +74,12 @@ export default function PodsPanel() {
                   <span class="sub">{p.image}</span>
                 </div>
                 <div class="actions">
+                  <button
+                    type="button"
+                    onClick={() => logsUi.openLogs(`pod:${p.name}`)}
+                  >
+                    Open logs
+                  </button>
                   <A class="preview-link" href="/preview">
                     Preview →
                   </A>

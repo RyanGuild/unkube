@@ -521,6 +521,98 @@ echo "HELLO_APPLY_END"
 exit 0
 `;
 
+/**
+ * Fetch pod container logs via apiserver (kubectl logs equivalent).
+ * Falls back to ctr task / common log paths when hello ran via HELLO_CTR_FALLBACK.
+ */
+export function podLogsFetchScript({
+  namespace = "default",
+  name = "hello",
+  container = "web",
+  tailLines = 200,
+} = {}) {
+  const ns = String(namespace).replace(/[^a-zA-Z0-9-]/g, "") || "default";
+  const pod = String(name).replace(/[^a-zA-Z0-9-]/g, "") || "hello";
+  const ctrName = String(container).replace(/[^a-zA-Z0-9-]/g, "") || "web";
+  const tail = Math.max(1, Math.min(2000, Number(tailLines) || 200));
+  return `set +e
+${K8S_API_HELPER}
+echo "POD_LOGS_BEGIN ns=${ns} pod=${pod} container=${ctrName}"
+k8s_prep || { echo "POD_LOGS_FAIL k8s_prep"; echo "POD_LOGS_BODY_BEGIN"; echo; echo "POD_LOGS_BODY_END"; exit 0; }
+# Prefer named container; retry without container= if 400/404.
+k8s_get "/api/v1/namespaces/${ns}/pods/${pod}/log?container=${ctrName}&tailLines=${tail}" /tmp/pod.log /tmp/pod.log.err
+RC=$?
+if [ "$RC" -ne 0 ] || [ ! -s /tmp/pod.log ]; then
+  k8s_get "/api/v1/namespaces/${ns}/pods/${pod}/log?tailLines=${tail}" /tmp/pod.log /tmp/pod.log.err
+  RC=$?
+fi
+if [ "$RC" -eq 0 ] && [ -s /tmp/pod.log ] && ! grep -qE '"status"[[:space:]]*:[[:space:]]*[45]' /tmp/pod.log 2>/dev/null; then
+  # Reject JSON error bodies from apiserver
+  if head -c 1 /tmp/pod.log | grep -q '{'; then
+    if grep -qE '"kind"[[:space:]]*:[[:space:]]*"Status"' /tmp/pod.log 2>/dev/null; then
+      echo "POD_LOGS_API_STATUS"
+      head -c 400 /tmp/pod.log; echo
+    else
+      echo "POD_LOGS_OK source=apiserver"
+      echo "POD_LOGS_BODY_BEGIN"
+      cat /tmp/pod.log
+      echo
+      echo "POD_LOGS_BODY_END"
+      exit 0
+    fi
+  else
+    echo "POD_LOGS_OK source=apiserver"
+    echo "POD_LOGS_BODY_BEGIN"
+    cat /tmp/pod.log
+    echo
+    echo "POD_LOGS_BODY_END"
+    exit 0
+  fi
+fi
+echo "POD_LOGS_API_MISS rc=$RC err=$(tr '\\n' ' ' </tmp/pod.log.err 2>/dev/null | head -c 160)"
+# Fallback: ctr hello-nginx (hostNetwork path when kubelet never Runs the Pod)
+CTR_BIN=""
+for c in /mnt/host/ctr /usr/local/bin/ctr ctr; do
+  if [ -x "$c" ]; then CTR_BIN="$c"; break; fi
+done
+CTR_SOCK=""
+for s in \\
+  /run/kubesolo/containerd/containerd.sock \\
+  /var/lib/kubesolo/containerd/containerd.sock \\
+  /run/containerd/containerd.sock \\
+  /var/run/containerd/containerd.sock
+do
+  if [ -S "$s" ]; then CTR_SOCK="$s"; break; fi
+done
+if [ -n "$CTR_BIN" ] && [ -n "$CTR_SOCK" ]; then
+  echo "POD_LOGS_CTR_TRY"
+  "$CTR_BIN" -n k8s.io --address "$CTR_SOCK" tasks ls 2>/tmp/ctr-tasks.err | head -20 | sed 's/^/POD_LOGS_CTR_TASK /'
+  # Common kubelet/containerd log dirs (may be empty under unkernel)
+  for p in \\
+    /var/log/pods/${ns}_${pod}_*/${ctrName}/*.log \\
+    /var/log/containers/${pod}_${ns}_${ctrName}-*.log \\
+    /var/log/containers/hello*.log
+  do
+    for f in $p; do
+      if [ -f "$f" ]; then
+        echo "POD_LOGS_OK source=file path=$f"
+        echo "POD_LOGS_BODY_BEGIN"
+        tail -n ${tail} "$f" 2>/dev/null
+        echo
+        echo "POD_LOGS_BODY_END"
+        exit 0
+      fi
+    done
+  done
+fi
+echo "POD_LOGS_EMPTY"
+echo "POD_LOGS_BODY_BEGIN"
+echo "(no pod log yet — Boot CP until hello is Running, or wait for kubelet log files)"
+echo "POD_LOGS_BODY_END"
+exit 0
+`;
+}
+
 /** In-guest HTTP GET for preview gateway (NodePort / ClusterIP). */
 export function helloPreviewFetchScript(url = "http://127.0.0.1:30080/") {
   const safe = String(url).replace(/[^a-zA-Z0-9:/._?&=\\-]/g, "");
