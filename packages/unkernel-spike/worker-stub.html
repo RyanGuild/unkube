@@ -34,6 +34,8 @@
   </p>
   <p>Node: <span class="chip" id="name">?</span> · state: <span class="chip" id="st">Booting</span></p>
   <script type="module">
+    import { WindowNames } from "./open-or-focus.js";
+
     const params = new URLSearchParams(location.search);
     const name = params.get("name") || "worker";
     document.getElementById("name").textContent = name;
@@ -41,20 +43,35 @@
     const st = document.getElementById("st");
     st.textContent = "interim Ready";
 
-    window.addEventListener("message", (ev) => {
-      if (ev.data?.type === "unkube-worker-stop") {
-        st.textContent = "Stopping";
-        if (window.opener) {
+    const bc = new BroadcastChannel(WindowNames.workersChannel);
+
+    function announceClosed() {
+      bc.postMessage({ type: "unkube-worker-closed", name });
+      if (window.opener) {
+        try {
           window.opener.postMessage({ type: "unkube-worker-closed", name }, "*");
+        } catch {
+          /* COOP may sever opener */
         }
-        window.close();
       }
+    }
+
+    function stopSelf() {
+      st.textContent = "Stopping";
+      announceClosed();
+      window.close();
+    }
+
+    window.addEventListener("message", (ev) => {
+      if (ev.data?.type === "unkube-worker-stop") stopSelf();
+    });
+
+    bc.addEventListener("message", (ev) => {
+      if (ev.data?.type === "unkube-worker-stop" && ev.data.name === name) stopSelf();
     });
 
     window.addEventListener("beforeunload", () => {
-      if (window.opener) {
-        window.opener.postMessage({ type: "unkube-worker-closed", name }, "*");
-      }
+      announceClosed();
     });
   </script>
 </body>

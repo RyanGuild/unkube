@@ -153,11 +153,7 @@
 
     toCp?.addEventListener("click", (ev) => {
       ev.preventDefault();
-      const w = openOrFocus(new URL("/cp.html", location.origin).href, WindowNames.cp);
-      if (!w) {
-        // Popup blocked — fall through to named-target navigation is unavailable after preventDefault
-        window.open(toCp.href, WindowNames.cp);
-      }
+      openOrFocus(new URL("/cp.html", location.origin).href, WindowNames.cp);
     });
 
     const params = new URLSearchParams(location.search);

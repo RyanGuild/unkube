@@ -21,6 +21,7 @@ const autostart = params.get("autostart") === "1";
 let handle = null;
 /** @type {Window | null} */
 let workerWin = null;
+const workerBc = new BroadcastChannel(WindowNames.workersChannel);
 
 const life = createLifecycle({
   onChange() {
@@ -113,8 +114,13 @@ async function stopCp() {
   stopBtn.disabled = true;
   log('<span class="dim">Stopping CP…</span>\n');
   try {
+    workerBc.postMessage({ type: "unkube-worker-stop", name: WORKER });
     if (workerWin && !workerWin.closed) {
-      workerWin.postMessage({ type: "unkube-worker-stop" }, "*");
+      try {
+        workerWin.postMessage({ type: "unkube-worker-stop" }, "*");
+      } catch {
+        /* COOP may sever postMessage */
+      }
     }
     life.stopCluster("infra-stop");
     if (handle) {
@@ -132,15 +138,20 @@ function playWorker() {
   try {
     life.nodePlay(WORKER);
   } catch (e) {
-    log(`\n<span class="err">${e.message}</span>\n`);
+    log(`
+<span class="err">${e.message}</span>
+`);
     return;
   }
   const url = new URL("/worker-stub.html", location.origin);
   url.searchParams.set("name", WORKER);
   const winName = WindowNames.node(WORKER);
-  workerWin = openOrFocus(url.toString(), winName);
-  if (!workerWin) {
-    log(`\n<span class="err">Popup blocked — allow popups for ${url}</span>\n`);
+  const { win, opened } = openOrFocus(url.toString(), winName);
+  workerWin = win;
+  if (!opened) {
+    log(`
+<span class="err">Popup blocked — allow popups for ${url}</span>
+`);
     life.nodeStop(WORKER, "popup-blocked");
     life.nodeAbsent(WORKER, "popup-blocked");
     paintLife();
@@ -150,14 +161,20 @@ function playWorker() {
   // Interim: shell-only Ready for UX contract (not kubelet join)
   life.nodeReady(WORKER, { interim: true });
   log(
-    `<span class="dim">Play ${WORKER} → ${winName} open-or-focus (interim Ready; join deferred)</span>\n`,
+    `<span class="dim">Play ${WORKER} → ${winName} open-or-focus${win ? "" : " (named target; COOP hides Window ref)"} (interim Ready; join deferred)</span>
+`,
   );
   paintLife();
 }
 
 function stopWorker() {
+  workerBc.postMessage({ type: "unkube-worker-stop", name: WORKER });
   if (workerWin && !workerWin.closed) {
-    workerWin.postMessage({ type: "unkube-worker-stop" }, "*");
+    try {
+      workerWin.postMessage({ type: "unkube-worker-stop" }, "*");
+    } catch {
+      /* COOP may sever postMessage */
+    }
     try {
       workerWin.close();
     } catch {
@@ -167,7 +184,8 @@ function stopWorker() {
   workerWin = null;
   life.nodeStop(WORKER);
   life.nodeAbsent(WORKER);
-  log(`<span class="dim">Stop ${WORKER} → Absent</span>\n`);
+  log(`<span class="dim">Stop ${WORKER} → Absent</span>
+`);
   paintLife();
 }
 
@@ -176,15 +194,25 @@ stopBtn.addEventListener("click", () => void stopCp());
 playBtn.addEventListener("click", playWorker);
 stopWorkerBtn.addEventListener("click", stopWorker);
 
+function onWorkerClosed(name) {
+  if (name !== WORKER) return;
+  workerWin = null;
+  life.nodeStop(WORKER, "tab-closed");
+  life.nodeAbsent(WORKER, "tab-closed");
+  paintLife();
+  log(`<span class="dim">${WORKER} tab closed → NotReady/Absent</span>\n`);
+}
+
 window.addEventListener("message", (ev) => {
   const data = ev.data;
   if (!data || data.type !== "unkube-worker-closed") return;
-  if (data.name === WORKER) {
-    life.nodeStop(WORKER, "tab-closed");
-    life.nodeAbsent(WORKER, "tab-closed");
-    paintLife();
-    log(`<span class="dim">${WORKER} tab closed → NotReady/Absent</span>\n`);
-  }
+  onWorkerClosed(data.name);
+});
+
+workerBc.addEventListener("message", (ev) => {
+  const data = ev.data;
+  if (!data || data.type !== "unkube-worker-closed") return;
+  onWorkerClosed(data.name);
 });
 
 if (autostart && support.ok) {
