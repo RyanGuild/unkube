@@ -38,6 +38,17 @@ When `Origin` matches, it is reflected:
 
 If the request path includes `/blobs/sha256:<64-hex>`, the Worker buffers the upstream body, computes SHA-256, and returns **502** on mismatch. Matching responses set `Docker-Content-Digest`.
 
+## Isomorphic layout (localhost ↔ Cloudflare)
+
+Same URL shape everywhere: **same-origin `/v2/…`**.
+
+| Environment | Static site | Registry API |
+| --- | --- | --- |
+| Local | Vite `http://127.0.0.1:5177` | Vite proxies `/v2` → `wrangler dev` `:8787` |
+| Cloudflare | Pages (or static assets) | Worker route `/v2/*` on the **same host** |
+
+Browser code must use relative `/v2` (see `packages/unkernel-spike/cp/registry-url.js`), never hard-code `:8787`. Guest containerd still needs preload or real Wisp egress to reach the proxy; preload tars are the durable offline path (`npm run images:ensure`).
+
 ## Local development
 
 From this package directory:
@@ -48,7 +59,7 @@ npm install
 npm run dev          # wrangler dev → http://127.0.0.1:8787
 ```
 
-No Cloudflare login or secrets are needed for local `wrangler dev`.
+In another terminal, Vite on `:5177` proxies `/v2` to that Worker. No Cloudflare login or secrets are needed for local `wrangler dev`.
 
 ### Smoke checks
 

@@ -1,0 +1,37 @@
+{
+  "images": [
+    {
+      "file": "pause-3.10.tar",
+      "registry": "registry.k8s.io",
+      "name": "pause",
+      "ref": "3.10",
+      "tags": ["registry.k8s.io/pause:3.10"],
+      "minBytes": 50000
+    },
+    {
+      "file": "portainer-pause.tar",
+      "registry": "docker.io",
+      "name": "portainer/pause",
+      "ref": "latest",
+      "tags": ["docker.io/portainer/pause:latest", "portainer/pause:latest"],
+      "minBytes": 10000,
+      "note": "KubeSolo DefaultSandboxImage"
+    },
+    {
+      "file": "coredns-1.14.4.tar",
+      "registry": "docker.io",
+      "name": "coredns/coredns",
+      "ref": "1.14.4",
+      "tags": ["docker.io/coredns/coredns:1.14.4", "coredns/coredns:1.14.4"],
+      "minBytes": 1000000
+    },
+    {
+      "file": "nginx-1.27-alpine.tar",
+      "registry": "docker.io",
+      "name": "library/nginx",
+      "ref": "1.27-alpine",
+      "tags": ["docker.io/library/nginx:1.27-alpine", "nginx:1.27-alpine"],
+      "minBytes": 1000000
+    }
+  ]
+}

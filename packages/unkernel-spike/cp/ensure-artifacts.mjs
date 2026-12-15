@@ -27,7 +27,7 @@ import manifest from "./manifest.json" with { type: "json" };
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ARTIFACTS_DIR = path.join(__dirname, "..", "artifacts");
 
-const { kubesolo, unkernel, curl: curlPin } = manifest;
+const { kubesolo, unkernel, curl: curlPin, ctr: ctrPin } = manifest;
 const DISTRO_FILE = unkernel.distro.file;
 const DISTRO_URL = `${unkernel.releaseUrl}${DISTRO_FILE}`;
 const DISTRO_SHA256 = unkernel.distro.sha256;
@@ -143,6 +143,7 @@ export async function ensureKubeSoloArtifacts(opts = {}) {
   }
 
   const curlBinary = await ensureStaticCurl({ artifactsDir: dir, log: say });
+  const ctrBinary = await ensureStaticCtr({ artifactsDir: dir, log: say });
 
   await writeFile(
     path.join(dir, "README.md"),
@@ -152,17 +153,27 @@ export async function ensureKubeSoloArtifacts(opts = {}) {
 - \`${kubesolo.asset}\` — Portainer KubeSolo ${kubesolo.version} musl arm64
 - \`${kubesolo.binaryName}\` — extracted binary (static)
 - \`${curlPin.binaryName}\` — static aarch64 musl curl ${curlPin.version} (apiserver mTLS probes)
+- \`${ctrPin.binaryName}\` — static aarch64 ctr ${ctrPin.version} (image preload import)
 
 KubeSolo archive SHA-256: \`${kubesolo.sha256}\`
 curl binary SHA-256: \`${curlPin.sha256}\`
+ctr binary SHA-256: \`${ctrPin.binarySha256}\`
 
 Run \`npm run artifacts:ensure\` before browser CP boot (serves via Vite \`/artifacts/\`).
 Alpine must be same-origin: COEP \`require-corp\` blocks GitHub release fetches (no CORP/ACAO).
+Also run \`npm run images:ensure\` for pause/coredns/nginx preload tars.
 `,
     "utf8",
   );
 
-  return { archive, binary, distro, curl: curlBinary, artifactsDir: dir };
+  return {
+    archive,
+    binary,
+    distro,
+    curl: curlBinary,
+    ctr: ctrBinary,
+    artifactsDir: dir,
+  };
 }
 
 /**
@@ -205,6 +216,54 @@ export async function ensureStaticCurl(opts = {}) {
   return binary;
 }
 
+/**
+ * Static aarch64 ctr for guest image import into KubeSolo containerd.
+ * @param {{ artifactsDir?: string, log?: (msg: string) => void }} [opts]
+ */
+export async function ensureStaticCtr(opts = {}) {
+  const dir = opts.artifactsDir || ARTIFACTS_DIR;
+  const say = opts.log || log;
+  await mkdir(dir, { recursive: true });
+
+  const binary = path.join(dir, ctrPin.binaryName);
+  if (await fileMatchesSha(binary, ctrPin.binarySha256)) {
+    say(`using cached ${ctrPin.binaryName}`);
+    return binary;
+  }
+
+  const archive = path.join(dir, ctrPin.asset);
+  if (!(await fileMatchesSha(archive, ctrPin.sha256))) {
+    say(`downloading ${ctrPin.asset}…`);
+    const partial = `${archive}.partial`;
+    const res = await fetch(ctrPin.url);
+    if (!res.ok || !res.body) {
+      throw new Error(`ctr download failed: HTTP ${res.status}`);
+    }
+    await pipeline(res.body, createWriteStream(partial));
+    const sum = await sha256File(partial);
+    if (sum !== ctrPin.sha256) {
+      throw new Error(`ctr archive sha256 mismatch: got ${sum}`);
+    }
+    await rename(partial, archive);
+  } else {
+    say(`using cached ${ctrPin.asset}`);
+  }
+
+  const extractDir = path.join(dir, ".ctr-extract");
+  await mkdir(extractDir, { recursive: true });
+  await promisify(execFile)("tar", ["-xzf", archive, "-C", extractDir]);
+  const extracted = path.join(extractDir, "bin", "ctr");
+  await access(extracted, fsConstants.R_OK);
+  await copyFile(extracted, binary);
+  await promisify(execFile)("chmod", ["755", binary]);
+  const sum = await sha256File(binary);
+  if (sum !== ctrPin.binarySha256) {
+    throw new Error(`ctr binary sha256 mismatch: got ${sum}`);
+  }
+  say(`cached ${ctrPin.binaryName}`);
+  return binary;
+}
+
 const isMain =
   process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
@@ -213,6 +272,7 @@ if (isMain) {
       console.log("OK", r.binary);
       console.log("OK", r.distro);
       console.log("OK", r.curl);
+      console.log("OK", r.ctr);
     })
     .catch((err) => {
       console.error(err);

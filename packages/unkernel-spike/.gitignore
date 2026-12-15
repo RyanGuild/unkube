@@ -4,8 +4,12 @@ artifacts/kubesolo-*.tar.gz
 artifacts/alpine.erofs
 artifacts/curl
 artifacts/curl-*.tar.xz
+artifacts/ctr
+artifacts/containerd-static-*.tar.gz
 artifacts/*.partial
 artifacts/k3s-arm64
+artifacts/images/*.tar
+artifacts/images/*.tar.partial
 *.log
 .DS_Store
-# keep artifacts/README.md and SHA256SUMS tracked
+# keep artifacts/README.md, artifacts/images/README.md and SHA256SUMS tracked

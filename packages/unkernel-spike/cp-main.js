@@ -1,6 +1,7 @@
 import { checkSupport } from "unkernel/web";
 import { createCpGuestWeb } from "./cp/create-cp-guest-web.js";
 import { createLifecycle, CpState, NodeState } from "./cp/lifecycle.mjs";
+import { openOrFocus, WindowNames } from "./open-or-focus.js";
 
 const term = document.getElementById("term");
 const supportEl = document.getElementById("support");
@@ -20,6 +21,7 @@ const autostart = params.get("autostart") === "1";
 let handle = null;
 /** @type {Window | null} */
 let workerWin = null;
+const workerBc = new BroadcastChannel(WindowNames.workersChannel);
 
 const life = createLifecycle({
   onChange() {
@@ -80,23 +82,32 @@ async function bootCp() {
     });
     const marks = handle.markers || [];
     const cdCls = marks.includes("COREDNS_IN_GUEST_OK") ? "ok" : "err";
+    const runCls = marks.includes("COREDNS_POD_RUNNING") ? "ok" : "dim";
     const boxCls = marks.includes("CONTAINER_PROBE_OK") ? "ok" : "dim";
+    const imgCls = marks.includes("IMAGE_PRELOAD_OK") ? "ok" : "dim";
+    const helloCls = marks.includes("HELLO_WORLD_OK") ? "ok" : "dim";
     log(
       `\n<span class="ok">CP_BROWSER_BOOT_OK in ${handle.elapsedMs}ms</span>\n` +
         `<span class="dim">version=${handle.versionBody || "(see probe)"}</span>\n` +
         `<span class="dim">lanIp=${handle.lanIp || "(none)"} fabric=${handle.fabricPath || "(none)"}</span>\n` +
         `<span class="${cdCls}">coredns=${marks.includes("COREDNS_IN_GUEST_OK") ? "COREDNS_IN_GUEST_OK" : "fail/pending"}</span>\n` +
+        `<span class="${runCls}">pod=${marks.includes("COREDNS_POD_RUNNING") ? "COREDNS_POD_RUNNING" : "not-running"}</span>\n` +
+        `<span class="${imgCls}">images=${marks.includes("IMAGE_PRELOAD_OK") ? "IMAGE_PRELOAD_OK" : marks.includes("IMAGE_TARS_MOUNTED") ? "mounted" : "missing"}</span>\n` +
         `<span class="${boxCls}">containers=${marks.includes("CONTAINER_PROBE_OK") ? "ok" : marks.includes("CONTAINER_PROBE_BLOCKED") ? "blocked" : "?"}</span>\n` +
-        `<span class="dim">markers=${marks.join(",")}</span>\n`,
+        `<span class="${helloCls}">hello=${marks.includes("HELLO_WORLD_OK") ? "HELLO_WORLD_OK" : marks.includes("HELLO_NODEPORT_OK") ? "svc" : "pending"}</span>\n` +
+        `<span class="dim">markers=${marks.join(",")}</span>\n` +
+        `<span class="dim">Preview: <a class="nav" href="/preview.html" target="${WindowNames.preview}">/preview.html</a> (NodePort via CP gateway until FABRIC_GUEST_TCP_OK)</span>\n`,
     );
     log('<span class="ok">CP_PLAY_STOP_OK</span> <span class="dim">(CP Ready; Stop armed)</span>\n');
     console.log("CP_BROWSER_BOOT_OK", {
       lanIp: handle.lanIp,
       fabricPath: handle.fabricPath,
       markers: handle.markers,
+      hello: handle.hello,
     });
     console.log("CP_PLAY_STOP_OK");
     document.title = "CP_READY";
+    announcePreviewCp();
   } catch (e) {
     life.cpFail(String(e?.message || e));
     handle = null;
@@ -112,8 +123,13 @@ async function stopCp() {
   stopBtn.disabled = true;
   log('<span class="dim">Stopping CP…</span>\n');
   try {
+    workerBc.postMessage({ type: "unkube-worker-stop", name: WORKER });
     if (workerWin && !workerWin.closed) {
-      workerWin.postMessage({ type: "unkube-worker-stop" }, "*");
+      try {
+        workerWin.postMessage({ type: "unkube-worker-stop" }, "*");
+      } catch {
+        /* COOP may sever postMessage */
+      }
     }
     life.stopCluster("infra-stop");
     if (handle) {
@@ -136,19 +152,33 @@ function playWorker() {
   }
   const url = new URL("/worker-stub.html", location.origin);
   url.searchParams.set("name", WORKER);
-  workerWin = window.open(url.toString(), `unkube-${WORKER}`, "noopener,noreferrer");
+  const winName = WindowNames.node(WORKER);
+  const { win, opened } = openOrFocus(url.toString(), winName);
+  workerWin = win;
+  if (!opened) {
+    log(`\n<span class="err">Popup blocked — allow popups for ${url}</span>\n`);
+    life.nodeStop(WORKER, "popup-blocked");
+    life.nodeAbsent(WORKER, "popup-blocked");
+    paintLife();
+    return;
+  }
   life.nodeBooting(WORKER);
   // Interim: shell-only Ready for UX contract (not kubelet join)
   life.nodeReady(WORKER, { interim: true });
   log(
-    `<span class="dim">Play ${WORKER} → tab open (interim Ready; join deferred)</span>\n`,
+    `<span class="dim">Play ${WORKER} → ${winName} open-or-focus${win ? "" : " (named target; COOP hides Window ref)"} (interim Ready; join deferred)</span>\n`,
   );
   paintLife();
 }
 
 function stopWorker() {
+  workerBc.postMessage({ type: "unkube-worker-stop", name: WORKER });
   if (workerWin && !workerWin.closed) {
-    workerWin.postMessage({ type: "unkube-worker-stop" }, "*");
+    try {
+      workerWin.postMessage({ type: "unkube-worker-stop" }, "*");
+    } catch {
+      /* COOP may sever postMessage */
+    }
     try {
       workerWin.close();
     } catch {
@@ -167,16 +197,82 @@ stopBtn.addEventListener("click", () => void stopCp());
 playBtn.addEventListener("click", playWorker);
 stopWorkerBtn.addEventListener("click", stopWorker);
 
+function onWorkerClosed(name) {
+  if (name !== WORKER) return;
+  workerWin = null;
+  life.nodeStop(WORKER, "tab-closed");
+  life.nodeAbsent(WORKER, "tab-closed");
+  paintLife();
+  log(`<span class="dim">${WORKER} tab closed → NotReady/Absent</span>\n`);
+}
+
 window.addEventListener("message", (ev) => {
   const data = ev.data;
   if (!data || data.type !== "unkube-worker-closed") return;
-  if (data.name === WORKER) {
-    life.nodeStop(WORKER, "tab-closed");
-    life.nodeAbsent(WORKER, "tab-closed");
-    paintLife();
-    log(`<span class="dim">${WORKER} tab closed → NotReady/Absent</span>\n`);
-  }
+  onWorkerClosed(data.name);
 });
+
+workerBc.addEventListener("message", (ev) => {
+  const data = ev.data;
+  if (!data || data.type !== "unkube-worker-closed") return;
+  onWorkerClosed(data.name);
+});
+
+/** Preview tab ↔ CP guest HTTP gateway (interim until FABRIC_GUEST_TCP_OK). */
+const previewBc = new BroadcastChannel("unkube-preview");
+
+function announcePreviewCp() {
+  if (!handle) return;
+  previewBc.postMessage({
+    type: "cp-hello",
+    lanIp: handle.lanIp,
+    nodePort: handle.hello?.nodePort ?? 30080,
+    previewUrl: handle.hello?.previewUrl || "http://127.0.0.1:80/",
+    httpOk: Boolean(handle.hello?.httpOk),
+    markers: handle.markers,
+  });
+}
+
+previewBc.onmessage = (ev) => {
+  const msg = ev.data;
+  if (!msg || typeof msg !== "object") return;
+  if (msg.type === "preview-hello") {
+    announcePreviewCp();
+    return;
+  }
+  if (msg.type !== "preview-fetch" || !msg.id) return;
+  void (async () => {
+    if (!handle?.previewFetch) {
+      previewBc.postMessage({
+        type: "preview-response",
+        id: msg.id,
+        ok: false,
+        error: "CP not Ready — Boot CP first",
+      });
+      return;
+    }
+    try {
+      const url = msg.url || `http://127.0.0.1:${handle.hello?.nodePort || 30080}/`;
+      const result = await handle.previewFetch(url);
+      previewBc.postMessage({
+        type: "preview-response",
+        id: msg.id,
+        ok: result.ok,
+        body: result.body,
+        raw: result.raw,
+        via: "cp-gateway",
+      });
+      if (result.ok) console.log("HELLO_PREVIEW_OK", { via: "cp-gateway", url });
+    } catch (e) {
+      previewBc.postMessage({
+        type: "preview-response",
+        id: msg.id,
+        ok: false,
+        error: String(e?.message || e),
+      });
+    }
+  })();
+};
 
 if (autostart && support.ok) {
   log('<span class="dim">autostart=1 — booting CP…</span>\n');

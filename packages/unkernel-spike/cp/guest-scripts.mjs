@@ -271,8 +271,12 @@ k8s_post_json() {
     echo "no real curl for POST" >"$err"
     return 127
   fi
-  "$RCURL" -ksS -m 15 --cert "$ADMIN_CRT" --key "$ADMIN_KEY" \\
-    -H 'Content-Type: application/json' -d @"$bodyfile" -X POST "$url" >"$out" 2>"$err"
+  # Capture HTTP code; write body to $out
+  code=$("$RCURL" -ksS -m 15 --cert "$ADMIN_CRT" --key "$ADMIN_KEY" \\
+    -H 'Content-Type: application/json' -d @"$bodyfile" -X POST "$url" \\
+    -o "$out" -w '%{http_code}' 2>"$err")
+  echo "K8S_POST_HTTP=$code path=$path"
+  [ "$code" = "200" ] || [ "$code" = "201" ]
   return $?
 }
 `;
@@ -386,6 +390,249 @@ exit 1
 `;
 
 /**
+ * Hello-world Deployment + NodePort Service (+ stub Ingress object).
+ * Mirrors unkube-svc shape: name=hello select=hello type=NodePort port=80 node-port=30080.
+ * Ingress class unkube-stub — no controller in KubeSolo; object is tooling only.
+ */
+export const HELLO_APPLY_SCRIPT = `set +e
+${K8S_API_HELPER}
+echo "HELLO_APPLY_BEGIN"
+k8s_prep || { echo "HELLO_APPLY_FAIL prep"; echo "HELLO_APPLY_END"; exit 0; }
+
+# Pod pinned to KubeSolo node (NodeSetter / no scheduler). hostNetwork; no hostPort.
+cat >/tmp/hello-pod.json <<'JSON'
+{"apiVersion":"v1","kind":"Pod","metadata":{"name":"hello","namespace":"default","labels":{"app":"hello"}},"spec":{"nodeName":"unkube-cp","hostNetwork":true,"dnsPolicy":"ClusterFirstWithHostNet","restartPolicy":"Always","containers":[{"name":"web","image":"docker.io/library/nginx:1.27-alpine","imagePullPolicy":"IfNotPresent","ports":[{"containerPort":80,"name":"http"}]}]}}
+JSON
+cat >/tmp/hello-svc.json <<'JSON'
+{"apiVersion":"v1","kind":"Service","metadata":{"name":"hello","namespace":"default","labels":{"app":"hello","unkube.io/svc":"nodeport"}},"spec":{"type":"NodePort","selector":{"app":"hello"},"ports":[{"name":"http","port":80,"targetPort":80,"nodePort":30080,"protocol":"TCP"}]}}
+JSON
+cat >/tmp/hello-ing.json <<'JSON'
+{"apiVersion":"networking.k8s.io/v1","kind":"Ingress","metadata":{"name":"hello","namespace":"default","annotations":{"unkube.io/ingress-class":"unkube-stub","unkube.io/preview":"nodeport:30080"}},"spec":{"ingressClassName":"unkube-stub","rules":[{"host":"hello.unkube.local","http":{"paths":[{"path":"/","pathType":"Prefix","backend":{"service":{"name":"hello","port":{"number":80}}}}]}}]}}
+JSON
+
+RCURL=""
+for c in /mnt/host/curl /usr/local/bin/curl curl; do
+  if [ -x "$c" ] && "$c" --version 2>/dev/null | head -1 | grep -qi '^curl'; then RCURL="$c"; break; fi
+done
+# Clear prior Deployment only (do not DELETE the Pod we are about to create).
+if [ -n "$RCURL" ] && [ -n "\${ADMIN_CRT:-}" ]; then
+  "$RCURL" -ksS -m 8 --cert "$ADMIN_CRT" --key "$ADMIN_KEY" -X DELETE \\
+    "https://127.0.0.1:6443/apis/apps/v1/namespaces/default/deployments/hello" >/dev/null 2>&1 || true
+fi
+
+k8s_post_json /api/v1/namespaces/default/pods /tmp/hello-pod.json /tmp/hello-dep.out /tmp/hello-dep.err
+echo "HELLO_POD_POST=$?"
+echo "HELLO_POD_BODY=$(tr '\\n' ' ' </tmp/hello-dep.out 2>/dev/null | head -c 600)"
+echo "HELLO_POD_ERR=$(tr '\\n' ' ' </tmp/hello-dep.err 2>/dev/null | head -c 200)"
+grep -qE '"kind"[[:space:]]*:[[:space:]]*"Pod"' /tmp/hello-dep.out 2>/dev/null && echo "HELLO_DEP_OK" || \\
+  grep -qi 'AlreadyExists\\|already exists' /tmp/hello-dep.out /tmp/hello-dep.err 2>/dev/null && echo "HELLO_DEP_OK" || echo "HELLO_DEP_FAIL"
+# Immediate re-GET
+k8s_get /api/v1/namespaces/default/pods/hello /tmp/hello-immediate.json /tmp/hello-immediate.err
+echo "HELLO_IMMEDIATE=$(tr '\\n' ' ' </tmp/hello-immediate.json 2>/dev/null | head -c 400)"
+k8s_get '/api/v1/namespaces/default/pods' /tmp/all-pods.json /tmp/all-pods.err
+echo "HELLO_ALL_PODS=$(tr '\\n' ' ' </tmp/all-pods.json 2>/dev/null | head -c 600)"
+
+k8s_post_json /api/v1/namespaces/default/services /tmp/hello-svc.json /tmp/hello-svc.out /tmp/hello-svc.err
+echo "HELLO_SVC_POST=$?"
+echo "HELLO_SVC_BODY=$(tr '\\n' ' ' </tmp/hello-svc.out 2>/dev/null | head -c 300)"
+grep -qE '"name"[[:space:]]*:[[:space:]]*"hello"' /tmp/hello-svc.out 2>/dev/null && echo "HELLO_SVC_OK" || \\
+  grep -qi 'AlreadyExists\\|already exists' /tmp/hello-svc.out /tmp/hello-svc.err 2>/dev/null && echo "HELLO_SVC_OK" || echo "HELLO_SVC_FAIL"
+grep -qE 'NodePort' /tmp/hello-svc.out 2>/dev/null && echo "HELLO_NODEPORT_OK" || true
+echo "HELLO_NODEPORT=30080"
+
+k8s_post_json /apis/networking.k8s.io/v1/namespaces/default/ingresses /tmp/hello-ing.json /tmp/hello-ing.out /tmp/hello-ing.err
+echo "HELLO_ING_POST=$?"
+echo "HELLO_ING_BODY=$(tr '\\n' ' ' </tmp/hello-ing.out 2>/dev/null | head -c 300)"
+grep -qE '"name"[[:space:]]*:[[:space:]]*"hello"' /tmp/hello-ing.out 2>/dev/null && echo "HELLO_ING_STUB_OK" || \\
+  grep -qi 'AlreadyExists\\|already exists' /tmp/hello-ing.out /tmp/hello-ing.err 2>/dev/null && echo "HELLO_ING_STUB_OK" || \\
+  echo "HELLO_ING_STUB_SKIP"
+
+k8s_get /api/v1/nodes /tmp/hello-nodes.json /tmp/hello-nodes.err
+echo "HELLO_NODES_SNIP=$(tr '\\n' ' ' </tmp/hello-nodes.json 2>/dev/null | head -c 400)"
+
+# Wait for pod Running
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24; do
+  k8s_get /api/v1/namespaces/default/pods/hello /tmp/hello-pods.json /tmp/hello-pods.err
+  if grep -q '"phase":"Running"' /tmp/hello-pods.json 2>/dev/null; then
+    echo "HELLO_POD_RUNNING"
+    break
+  fi
+  echo "HELLO_WAIT#$i"
+  grep -oE '"phase"[[:space:]]*:[[:space:]]*"[^"]+"' /tmp/hello-pods.json 2>/dev/null | head -1 | sed 's/^/HELLO_PHASE_JSON=/'
+  grep -oE '"reason"[[:space:]]*:[[:space:]]*"[^"]+"' /tmp/hello-pods.json 2>/dev/null | head -3 | sed 's/^/HELLO_REASON_JSON=/'
+  sleep 5
+done
+grep -q '"phase":"Running"' /tmp/hello-pods.json 2>/dev/null || echo "HELLO_POD_NOT_RUNNING"
+echo "HELLO_PODS_SNIP=$(tr '\\n' ' ' </tmp/hello-pods.json 2>/dev/null | head -c 800)"
+
+# Fallback: if kubelet never Runs the Pod, start nginx via ctr on host net so preview can Load.
+CTR_BIN=""
+for c in /mnt/host/ctr /usr/local/bin/ctr ctr; do
+  if [ -x "$c" ]; then CTR_BIN="$c"; break; fi
+done
+CTR_SOCK=/var/lib/kubesolo/containerd/containerd.sock
+if ! grep -q '"phase":"Running"' /tmp/hello-pods.json 2>/dev/null; then
+  if [ -n "$CTR_BIN" ] && [ -S "$CTR_SOCK" ]; then
+    echo "HELLO_CTR_FALLBACK_BEGIN"
+    "$CTR_BIN" -n k8s.io --address "$CTR_SOCK" task kill -a hello-nginx 2>/dev/null || true
+    "$CTR_BIN" -n k8s.io --address "$CTR_SOCK" containers delete hello-nginx 2>/dev/null || true
+    "$CTR_BIN" -n k8s.io --address "$CTR_SOCK" run -d --net-host \\
+      docker.io/library/nginx:1.27-alpine hello-nginx \\
+      >/tmp/hello-ctr.out 2>/tmp/hello-ctr.err
+    echo "HELLO_CTR_RUN_RC=$?"
+    echo "HELLO_CTR_OUT=$(tr '\\n' ' ' </tmp/hello-ctr.out 2>/dev/null | head -c 200)"
+    echo "HELLO_CTR_ERR=$(tr '\\n' ' ' </tmp/hello-ctr.err 2>/dev/null | head -c 300)"
+    sleep 2
+    echo "HELLO_CTR_FALLBACK_END"
+  fi
+fi
+
+# In-guest curl: hostNetwork :80, then NodePort :30080
+HTTP_OK=0
+HELLO_URL=""
+if [ -n "$RCURL" ]; then
+  for u in http://127.0.0.1:80/ http://127.0.0.1:30080/; do
+    "$RCURL" -sS -m 5 "$u" >/tmp/hello-http.body 2>/tmp/hello-http.err
+    echo "HELLO_HTTP_TRY=$u RC=$?"
+    head -c 160 /tmp/hello-http.body; echo
+    if grep -qi 'Welcome to nginx\\|Hello from unkube' /tmp/hello-http.body 2>/dev/null; then
+      echo "HELLO_HTTP_OK url=$u"
+      HELLO_URL="$u"
+      HTTP_OK=1
+      break
+    fi
+  done
+fi
+[ "$HTTP_OK" -eq 1 ] || echo "HELLO_HTTP_FAIL"
+[ -n "$HELLO_URL" ] && echo "HELLO_PREVIEW_URL=$HELLO_URL"
+
+# Summary markers
+if [ "$HTTP_OK" -eq 1 ]; then
+  echo "HELLO_WORLD_OK"
+fi
+grep -q '"phase":"Running"' /tmp/hello-pods.json 2>/dev/null && echo "HELLO_POD_RUNNING_FINAL" || true
+echo "HELLO_APPLY_END"
+exit 0
+`;
+
+/** In-guest HTTP GET for preview gateway (NodePort / ClusterIP). */
+export function helloPreviewFetchScript(url = "http://127.0.0.1:30080/") {
+  const safe = String(url).replace(/[^a-zA-Z0-9:/._?&=\\-]/g, "");
+  return `set +e
+RCURL=""
+for c in /mnt/host/curl /usr/local/bin/curl curl; do
+  if [ -x "$c" ] && "$c" --version 2>/dev/null | head -1 | grep -qi '^curl'; then
+    RCURL="$c"; break
+  fi
+done
+echo "PREVIEW_FETCH_URL=${safe}"
+if [ -z "$RCURL" ]; then
+  echo "PREVIEW_FETCH_FAIL no curl"
+  exit 1
+fi
+"$RCURL" -sS -m 8 -D /tmp/preview.hdr -o /tmp/preview.body "${safe}" 2>/tmp/preview.err
+echo "PREVIEW_FETCH_RC=$?"
+echo "PREVIEW_HEADERS_BEGIN"
+head -c 800 /tmp/preview.hdr 2>/dev/null
+echo
+echo "PREVIEW_HEADERS_END"
+echo "PREVIEW_BODY_BEGIN"
+cat /tmp/preview.body 2>/dev/null
+echo
+echo "PREVIEW_BODY_END"
+grep -qi 'Hello from unkube\\|Welcome to nginx\\|html' /tmp/preview.body 2>/dev/null && echo "PREVIEW_FETCH_OK"
+exit 0
+`;
+}
+
+/**
+ * Import preloaded image tars from /mnt/host/images into containerd (k8s.io).
+ * Requires KubeSolo/containerd already up. IfNotPresent pods can then Run
+ * without registry egress (Wisp stub).
+ */
+export const IMAGE_IMPORT_SCRIPT = `set +e
+echo "IMAGE_IMPORT_BEGIN"
+CTR_BIN=""
+for c in /mnt/host/ctr /usr/local/bin/ctr ctr; do
+  if [ -x "$c" ]; then CTR_BIN="$c"; break; fi
+done
+echo "CTR_BIN=\${CTR_BIN:-none}"
+CTR_SOCK=""
+for s in \\
+  /run/kubesolo/containerd/containerd.sock \\
+  /var/lib/kubesolo/containerd/containerd.sock \\
+  /run/containerd/containerd.sock \\
+  /var/run/containerd/containerd.sock
+do
+  if [ -S "$s" ]; then CTR_SOCK="$s"; break; fi
+done
+echo "CTR_SOCK=\${CTR_SOCK:-none}"
+if [ -z "$CTR_BIN" ]; then
+  echo "CTR_MISSING"
+  echo "IMAGE_IMPORT_BLOCKED"
+  echo "IMAGE_IMPORT_END"
+  exit 0
+fi
+CTR_ARGS="-n k8s.io"
+[ -n "$CTR_SOCK" ] && CTR_ARGS="$CTR_ARGS --address $CTR_SOCK"
+
+IMPORTED=0
+# Prefer KubeSolo data tmpfs (512MiB) over tiny root /tmp.
+IMG_DIR=/var/lib/kubesolo/unkube-images
+mkdir -p "$IMG_DIR" /tmp/unkube-images
+"$CTR_BIN" $CTR_ARGS version >/tmp/ctr-ver.out 2>/tmp/ctr-ver.err
+echo "CTR_VERSION=$(tr '\\n' ' ' </tmp/ctr-ver.out 2>/dev/null | head -c 200)"
+echo "CTR_VER_ERR=$(tr '\\n' ' ' </tmp/ctr-ver.err 2>/dev/null | head -c 200)"
+
+for f in /mnt/host/images/*.tar; do
+  [ -f "$f" ] || continue
+  base=$(basename "$f")
+  # MemoryFs/9p may not seek; copy onto guest tmpfs for ctr.
+  echo "IMPORTING $f"
+  cp -f "$f" "$IMG_DIR/$base" 2>/tmp/ctr-cp.err || cp -f "$f" "/tmp/unkube-images/$base" 2>/tmp/ctr-cp.err
+  CPRC=$?
+  LOCAL="$IMG_DIR/$base"
+  [ -f "$LOCAL" ] || LOCAL="/tmp/unkube-images/$base"
+  echo "COPY_RC=$CPRC $base local=$LOCAL"
+  echo "COPY_ERR=$(tr '\\n' ' ' </tmp/ctr-cp.err 2>/dev/null | head -c 200)"
+  ls -l "$LOCAL" 2>/dev/null | head -1
+  [ "$CPRC" -eq 0 ] || continue
+  # KubeSolo containerd omits Streaming RPC — must use --local (legacy import path).
+  "$CTR_BIN" $CTR_ARGS images import --local --platform linux/arm64 "$LOCAL" \\
+    >/tmp/ctr-import.out 2>/tmp/ctr-import.err
+  RC=$?
+  echo "IMPORT_RC=$RC $base"
+  echo "IMPORT_OUT=$(tr '\\n' ' ' </tmp/ctr-import.out 2>/dev/null | head -c 400)"
+  echo "IMPORT_ERR=$(tr '\\n' ' ' </tmp/ctr-import.err 2>/dev/null | head -c 600)"
+  if [ "$RC" -ne 0 ]; then
+    "$CTR_BIN" $CTR_ARGS images import --local --no-unpack "$LOCAL" \\
+      >/tmp/ctr-import2.out 2>/tmp/ctr-import2.err
+    RC2=$?
+    echo "IMPORT_LOCAL_NOUNPACK_RC=$RC2 $base"
+    echo "IMPORT_LOCAL_NOUNPACK_ERR=$(tr '\\n' ' ' </tmp/ctr-import2.err 2>/dev/null | head -c 400)"
+    [ "$RC2" -eq 0 ] && RC=0
+  fi
+  [ "$RC" -eq 0 ] && IMPORTED=$((IMPORTED+1))
+  rm -f "$LOCAL"
+done
+
+"$CTR_BIN" $CTR_ARGS images ls 2>/tmp/ctr-ls.err | head -30 || true
+echo "CTR_LS_ERR=$(tr '\\n' ' ' </tmp/ctr-ls.err 2>/dev/null | head -c 200)"
+
+if [ "$IMPORTED" -gt 0 ]; then
+  echo "IMAGE_PRELOAD_OK count=$IMPORTED"
+else
+  if ls /mnt/host/images/*.tar >/dev/null 2>&1; then
+    echo "IMAGE_IMPORT_FAIL"
+  else
+    echo "IMAGE_PRELOAD_SKIP no tars under /mnt/host/images"
+  fi
+fi
+echo "IMAGE_IMPORT_END"
+exit 0
+`;
+
+/**
  * Overlay + workload snapshot. Documents pull/overlay blockers honestly.
  */
 export const CONTAINERS_PROBE_SCRIPT = `set +e
@@ -408,15 +655,31 @@ echo "NODES:"; head -c 500 /tmp/nodes.json; echo
 k8s_get /api/v1/namespaces/kube-system/pods /tmp/all-sys-pods.json /tmp/allpods.err
 echo "KUBE_SYSTEM_PODS:"; head -c 1200 /tmp/all-sys-pods.json; echo
 
-# containerd / cri
-command -v ctr >/dev/null && ctr -n k8s.io images ls 2>/tmp/ctr.err | head -20 || echo "CTR_MISSING"
+# containerd / cri (prefer host-mounted static ctr)
+CTR_BIN=""
+for c in /mnt/host/ctr /usr/local/bin/ctr ctr; do
+  if [ -x "$c" ]; then CTR_BIN="$c"; break; fi
+done
+if [ -n "$CTR_BIN" ]; then
+  CTR_SOCK=""
+  for s in /var/lib/kubesolo/containerd/containerd.sock /run/containerd/containerd.sock; do
+    [ -S "$s" ] && CTR_SOCK="$s" && break
+  done
+  if [ -n "$CTR_SOCK" ]; then
+    "$CTR_BIN" -n k8s.io --address "$CTR_SOCK" images ls 2>/tmp/ctr.err | head -20
+  else
+    "$CTR_BIN" -n k8s.io images ls 2>/tmp/ctr.err | head -20
+  fi
+else
+  echo "CTR_MISSING"
+fi
 command -v crictl >/dev/null && crictl images 2>/tmp/crictl.err | head -20 || echo "CRICTL_MISSING"
 command -v nerdctl >/dev/null && nerdctl images 2>/dev/null | head || true
 
 # Attempt a trivial pause pod (will fail ImagePull without egress / local image)
 k8s_get /api/v1/namespaces/default /tmp/ns-default.json /tmp/ns.err
 cat >/tmp/pause-pod.json <<'POD'
-{"apiVersion":"v1","kind":"Pod","metadata":{"name":"unkube-probe-pause","namespace":"default"},"spec":{"containers":[{"name":"pause","image":"registry.k8s.io/pause:3.10","imagePullPolicy":"IfNotPresent"}],"restartPolicy":"Never"}}
+{"apiVersion":"v1","kind":"Pod","metadata":{"name":"unkube-probe-pause","namespace":"default"},"spec":{"containers":[{"name":"pause","image":"docker.io/portainer/pause:latest","imagePullPolicy":"IfNotPresent"}],"restartPolicy":"Never"}}
 POD
 if [ -n "\${ADMIN_CRT:-}" ] && [ -f "$ADMIN_CRT" ]; then
   k8s_post_json /api/v1/namespaces/default/pods /tmp/pause-pod.json /tmp/pause-create.json /tmp/pause-create.err

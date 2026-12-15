@@ -23,10 +23,16 @@ import {
   KUBECONFIG_CAPTURE_SCRIPT,
   COREDNS_PROBE_SCRIPT,
   CONTAINERS_PROBE_SCRIPT,
+  IMAGE_IMPORT_SCRIPT,
+  HELLO_APPLY_SCRIPT,
+  helloPreviewFetchScript,
   manifest,
 } from "./guest-scripts.mjs";
 import { createLifecycle } from "./lifecycle.mjs";
 import { attachFabricNet } from "./attach-fabric-net.js";
+import preloadImages from "./preload-images.json" with { type: "json" };
+
+const PRELOAD_IMAGES = preloadImages.images;
 
 function defaultLog(msg) {
   console.log(`[cp-guest-web] ${msg}`);
@@ -97,6 +103,8 @@ export async function createCpGuestWeb(opts = {}) {
     log("fabric disabled — guest will have no host network (kwnet: no host network)");
   }
 
+  const markers = [];
+
   log("loading KubeSolo binary…");
   const binary = await loadKubeSoloBinary(opts.kubesoloUrl);
   const hostFs = new MemoryFs();
@@ -117,6 +125,45 @@ export async function createCpGuestWeb(opts = {}) {
   } catch (e) {
     log(`WARN: could not load curl artifact: ${e?.message || e}`);
   }
+
+  // Static ctr for importing preloaded image tars (KubeSolo guest has no ctr on PATH).
+  try {
+    const ctrRes = await fetch(opts.ctrUrl || "/artifacts/ctr");
+    if (ctrRes.ok) {
+      hostFs.writeFile("/ctr", new Uint8Array(await ctrRes.arrayBuffer()), {
+        mode: 0o755,
+      });
+      log("mounted /mnt/host/ctr (static containerd CLI)");
+    } else {
+      log(
+        `WARN: /artifacts/ctr missing (HTTP ${ctrRes.status}) — run npm run artifacts:ensure`,
+      );
+    }
+  } catch (e) {
+    log(`WARN: could not load ctr artifact: ${e?.message || e}`);
+  }
+
+  // Preloaded OCI/docker tars → guest containerd (IfNotPresent; Wisp stub ok).
+  let preloadMounted = 0;
+  for (const img of PRELOAD_IMAGES) {
+    const url = opts.imagesBaseUrl
+      ? `${String(opts.imagesBaseUrl).replace(/\/$/, "")}/${img.file}`
+      : `/artifacts/images/${img.file}`;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) {
+        log(`WARN: preload ${img.file} missing (HTTP ${res.status}) — run npm run images:ensure`);
+        continue;
+      }
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      hostFs.writeFile(`/images/${img.file}`, bytes, { mode: 0o644 });
+      preloadMounted++;
+      log(`mounted /mnt/host/images/${img.file} (${bytes.byteLength} B)`);
+    } catch (e) {
+      log(`WARN: could not load ${img.file}: ${e?.message || e}`);
+    }
+  }
+  if (preloadMounted > 0) markers.push("IMAGE_TARS_MOUNTED");
 
   // Same-origin default: COEP blocks cross-origin GitHub release fetches.
   const distroUrl = opts.distroUrl || `/artifacts/${manifest.unkernel.distro.file}`;
@@ -145,7 +192,6 @@ export async function createCpGuestWeb(opts = {}) {
     vm.onOutput(opts.onOutput);
   }
 
-  const markers = [];
   if (fabric) {
     markers.push("FABRIC_CP_ATTACHED");
     log(`FABRIC_CP_ATTACHED lanIp=${fabric.lanIp}`);
@@ -246,6 +292,21 @@ echo NETCHECK_DONE
   const kc = await guest(vm, KUBECONFIG_CAPTURE_SCRIPT);
   const kubeconfig = parseKubeconfig(kc.stdout);
 
+  // Import preloaded images into guest containerd before workload probes.
+  if (preloadMounted > 0) {
+    const imp = await guest(vm, IMAGE_IMPORT_SCRIPT, { timeout: 180_000 });
+    const iout = String(imp.stdout || "");
+    for (const line of iout.split("\n").filter((l) =>
+      /IMAGE_|CTR_|IMPORT|IMPORTING|COPY_|unpack|failed|error/i.test(l),
+    )) {
+      log(line);
+    }
+    if (/IMAGE_PRELOAD_OK/.test(iout)) markers.push("IMAGE_PRELOAD_OK");
+    else if (/IMAGE_IMPORT_FAIL|IMAGE_IMPORT_BLOCKED/.test(iout)) {
+      markers.push("IMAGE_IMPORT_FAIL");
+    }
+  }
+
   // M-a: CoreDNS objects (+ optional dig). KubeSolo deploys after kubelet; poll.
   // CoreDNS pods use the same kwnet/fabric host network as the CP guest.
   const corednsTimeoutMs = opts.corednsTimeoutMs ?? 180_000;
@@ -305,6 +366,59 @@ echo NETCHECK_DONE
     markers.push("CONTAINER_PROBE_BLOCKED");
   }
   if (/SOME_PODS_RUNNING/.test(bout)) markers.push("SOME_PODS_RUNNING");
+  // Re-check CoreDNS Running after import (probe may have passed on objects only).
+  if (!markers.includes("COREDNS_POD_RUNNING")) {
+    const cd2 = await guest(vm, COREDNS_PROBE_SCRIPT, { timeout: 90_000 });
+    const cd2out = String(cd2.stdout || "");
+    if (/COREDNS_POD_RUNNING/.test(cd2out)) {
+      markers.push("COREDNS_POD_RUNNING");
+      log("COREDNS_POD_RUNNING");
+    }
+    if (/COREDNS_DIG_OK/.test(cd2out) && !markers.includes("COREDNS_DIG_OK")) {
+      markers.push("COREDNS_DIG_OK");
+      log("COREDNS_DIG_OK");
+    }
+  }
+
+  // Hello-world Deployment + NodePort (:30080) + stub Ingress object.
+  let hello = {
+    nodePort: 30080,
+    svcOk: false,
+    podRunning: false,
+    httpOk: false,
+    ingressStubOk: false,
+    previewUrl: "http://127.0.0.1:80/",
+  };
+  {
+    const hw = await guest(vm, HELLO_APPLY_SCRIPT, { timeout: 240_000 });
+    const hout = String(hw.stdout || "");
+    for (const line of hout.split("\n").filter((l) => /HELLO_|K8S_POST_HTTP/.test(l))) {
+      log(line);
+    }
+    if (/HELLO_SVC_OK/.test(hout) || /HELLO_NODEPORT_OK/.test(hout)) {
+      markers.push("HELLO_NODEPORT_OK");
+      hello.svcOk = true;
+    }
+    if (/HELLO_POD_RUNNING/.test(hout)) {
+      markers.push("HELLO_POD_RUNNING");
+      hello.podRunning = true;
+    }
+    if (/HELLO_HTTP_OK/.test(hout) || /HELLO_WORLD_OK/.test(hout)) {
+      markers.push("HELLO_WORLD_OK");
+      hello.httpOk = true;
+    }
+    if (/HELLO_ING_STUB_OK/.test(hout)) {
+      markers.push("HELLO_ING_STUB_OK");
+      hello.ingressStubOk = true;
+    }
+    if (/HELLO_CTR_FALLBACK/.test(hout) && hello.httpOk) {
+      markers.push("HELLO_CTR_FALLBACK");
+    }
+    const np = hout.match(/HELLO_NODEPORT=(\d+)/);
+    if (np) hello.nodePort = Number(np[1]);
+    const pu = hout.match(/HELLO_PREVIEW_URL=(\S+)/);
+    if (pu) hello.previewUrl = pu[1];
+  }
 
   let stopped = false;
   async function stop(reason = "stop") {
@@ -314,6 +428,25 @@ echo NETCHECK_DONE
     await safePoweroff(vm);
     fabric?.close();
     life.cpAbsent(reason);
+  }
+
+  /**
+   * In-guest HTTP GET (preview gateway). Direct browser→NodePort needs
+   * FABRIC_GUEST_TCP_OK; until then preview.html uses this via BroadcastChannel.
+   * @param {string} [url]
+   */
+  async function previewFetch(url = hello.previewUrl || `http://127.0.0.1:80/`) {
+    const r = await guest(vm, helloPreviewFetchScript(url), { timeout: 30_000 });
+    const out = String(r.stdout || "");
+    const bodyMatch = out.match(
+      /PREVIEW_BODY_BEGIN\n([\s\S]*?)\nPREVIEW_BODY_END/,
+    );
+    return {
+      ok: /PREVIEW_FETCH_OK/.test(out) || r.exitCode === 0,
+      statusLine: out.split("\n").find((l) => /PREVIEW_FETCH_RC=/.test(l)) || "",
+      body: bodyMatch ? bodyMatch[1] : "",
+      raw: out,
+    };
   }
 
   return {
@@ -327,8 +460,10 @@ echo NETCHECK_DONE
     lanIp: fabric?.lanIp ?? null,
     fabricPath: fabric?.path ?? null,
     corednsOk,
+    hello,
     elapsedMs: Math.round(performance.now() - t0),
     stop,
+    previewFetch,
     async probe() {
       const r = await guest(vm, PROBE_SCRIPT, { timeout: 60_000 });
       return r.exitCode === 0;
