@@ -1,24 +1,24 @@
 # unkube
 
-Browser Kubernetes: real kubelets inside [unkernel](https://unkernel.dev/) tabs, plus a thin registry CORS proxy.
+Browser Kubernetes: real kubelets inside [unkernel](https://unkernel.dev/) Dedicated Workers, plus a thin registry CORS proxy. UI is a single SolidJS SPA (`packages/unkube-app`).
 
 ## Packages
 
 | Package | What |
 | --- | --- |
-| [`packages/unkernel-spike`](packages/unkernel-spike) | Boot Alpine + KubeSolo CP guest; browser Infra Play/Stop (`/cp.html`) |
+| [`packages/unkube-app`](packages/unkube-app) | **SolidJS SPA** — ClusterSession, CP/node/preview panels, soft-nav |
+| [`packages/unkernel-spike`](packages/unkernel-spike) | CP/node guest runtime (`createCpGuestWeb`, lifecycle, fabric attach) |
 | [`packages/registry-proxy`](packages/registry-proxy) | Cloudflare Worker registry CORS + digest proxy |
 | [`packages/fabric-rings`](packages/fabric-rings) | `#![no_std]` SPSC length-prefixed frame rings (wasm32) |
 | [`packages/fabric-hub`](packages/fabric-hub) | SharedWorker JS demux + SAB/WS smoke (fabric-v0) |
 
 ```bash
-cd packages/unkernel-spike && npm i && npm test && npm run boot:apiserver
-# stay-up: npm run boot:apiserver:stay
-# browser: npm run artifacts:ensure && npm run dev  →  http://127.0.0.1:5177/cp.html
-cd packages/fabric-hub && npm i && npm test && npm run dev
+cd packages/unkernel-spike && npm i && npm test && npm run artifacts:ensure
+cd packages/unkube-app && npm i && npm run dev
+# → http://127.0.0.1:5177/   (#/cp, #/nodes/worker-1, #/preview)
 ```
 
-Needs Node ≥ 24.20 (JSPI) on arm64 for the unkernel spikes. Guest is aarch64 Wasm (host may be x86_64 or arm64). Fabric hub smoke runs on ordinary Node 22+ / Chromium with COOP/COEP.
+Needs Node ≥ 24.20 (JSPI) on arm64 for the unkernel spikes. Guest is aarch64 Wasm. Chrome/Edge 137+ with COOP/COEP (Vite headers).
 
 ## Docs & spec
 

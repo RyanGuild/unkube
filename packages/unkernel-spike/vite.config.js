@@ -154,7 +154,10 @@ export default defineConfig({
   optimizeDeps: { exclude: ["unkernel"] },
   plugins: [unkernelNetTunnelPlugin(), artifactsPlugin()],
   server: {
-    port: 5177,
+    // SPA owns 5177 (packages/unkube-app). Shell-only spike uses 5178.
+    host: "127.0.0.1",
+    port: 5178,
+    strictPort: true,
     fs: {
       // SharedWorker + fabric-hub live next to this package
       allow: [root, fabricHubDir, path.resolve(root, "../fabric-rings")],
