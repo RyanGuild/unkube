@@ -8,16 +8,24 @@ import {
 
 export default function PreviewPanel() {
   const { session, snap } = useClusterSession();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const [html, setHtml] = createSignal("");
   const [frameUrl, setFrameUrl] = createSignal("");
-  const [status, setStatus] = createSignal("");
   const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal("");
 
-  const defaultUrl = () =>
+  const initialUrl = () =>
     (typeof params.url === "string" && params.url) ||
     snap().hello?.previewUrl ||
     "http://127.0.0.1:80/";
+
+  const [url, setUrl] = createSignal(initialUrl());
+
+  // Deep links from Services / Ingresses (`?url=`) update the field.
+  createEffect(() => {
+    const q = params.url;
+    if (typeof q === "string" && q && q !== url()) setUrl(q);
+  });
 
   createEffect(() => {
     const doc = html();
@@ -25,30 +33,37 @@ export default function PreviewPanel() {
       setFrameUrl("");
       return;
     }
-    const url = URL.createObjectURL(
+    const blobUrl = URL.createObjectURL(
       new Blob([preparePreviewHtml(doc)], { type: "text/html;charset=utf-8" }),
     );
-    setFrameUrl(url);
+    setFrameUrl(blobUrl);
     onCleanup(() => {
-      URL.revokeObjectURL(url);
+      URL.revokeObjectURL(blobUrl);
     });
   });
 
-  async function load() {
+  async function load(e?: Event) {
+    e?.preventDefault();
+    const target = url().trim();
+    if (!target) {
+      setError("Enter a URL");
+      return;
+    }
     setBusy(true);
-    setStatus("fetching via CP guest gateway…");
+    setError("");
+    setParams({ url: target });
     try {
-      const result = await session.previewFetch(defaultUrl());
+      const result = await session.previewFetch(target);
       const next = extractPreviewBody(result);
       setHtml(next);
-      setStatus(
-        result.ok
-          ? `HELLO_PREVIEW_OK via in-process gateway · ${result.statusLine || ""}`
-          : `fetch failed · ${result.statusLine || ""}`,
-      );
-    } catch (e: any) {
+      if (!result.ok && !next) {
+        setError(result.statusLine || "fetch failed");
+      } else if (!next) {
+        setError("empty body");
+      }
+    } catch (err: any) {
       setHtml("");
-      setStatus(String(e?.message || e));
+      setError(String(err?.message || err));
     } finally {
       setBusy(false);
     }
@@ -59,37 +74,33 @@ export default function PreviewPanel() {
       when={snap().activeCluster}
       fallback={<Navigate href="/clusters/new" />}
     >
-      <header class="page-head">
-        <h1>Preview</h1>
-        <p class="lead">
-          Hello / NodePort through the in-process ClusterSession gateway. Forced
-          light color-scheme so nginx body text stays visible inside the dark
-          SPA.
-        </p>
-      </header>
-
-      <div class="row">
-        <button class="primary" disabled={busy()} onClick={() => void load()}>
-          Load
+      <form class="preview-bar" onSubmit={(e) => void load(e)}>
+        <input
+          class="preview-url"
+          type="url"
+          name="url"
+          value={url()}
+          placeholder="http://127.0.0.1:30080/"
+          spellcheck={false}
+          autocomplete="off"
+          onInput={(e) => setUrl(e.currentTarget.value)}
+        />
+        <button type="submit" class="primary" disabled={busy()}>
+          {busy() ? "Loading…" : "Load"}
         </button>
-        <span class="chip">{snap().cpState}</span>
-        <Show when={snap().hello?.httpOk}>
-          <span class="chip ok">hello httpOk</span>
-        </Show>
-      </div>
+      </form>
 
-      <p class="note">{status() || `URL ${defaultUrl()}`}</p>
+      <Show when={error()}>
+        <p class="preview-error">{error()}</p>
+      </Show>
+
       <Show
         when={frameUrl()}
-        fallback={
-          <div class="preview-frame">
-            <em>No body yet — Load after CP Ready / PREVIEW_GATEWAY_ARMED.</em>
-          </div>
-        }
+        fallback={<div class="preview-frame preview-frame-empty" />}
       >
         <iframe
           class="preview-iframe"
-          title="hello preview"
+          title="preview"
           sandbox="allow-same-origin"
           style={{ "color-scheme": "light" }}
           src={frameUrl()}
